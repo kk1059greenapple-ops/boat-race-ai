@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize_scalar
 from sklearn.isotonic import IsotonicRegression
+from sklearn.linear_model import LogisticRegression
 
 warnings.filterwarnings("ignore")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,12 +152,19 @@ M = C.groupby(["period", "rid"] + KEY).agg(man_raw=("pq", "sum")).reset_index().
 M = M[M.trifecta_payout.notna()]
 M["y"] = (M.trifecta_payout >= 10000).astype(int)
 mc = M[M.period == "calib"]
-iso_m = IsotonicRegression(out_of_bounds="clip", y_min=0.001, y_max=0.999).fit(mc.man_raw, mc.y)
-M["man"] = iso_m.predict(M.man_raw)
+def _logit(x):
+    x = np.clip(np.asarray(x, dtype=float), 1e-6, 1 - 1e-6)
+    return np.log(x / (1 - x)).reshape(-1, 1)
+
+
+# isotonic は階段状になり、上位3%などの区切りが同じ値で潰れるため、ロジスティック補正（順位を保つ）にする
+iso_m = LogisticRegression(C=1e6).fit(_logit(mc.man_raw), mc.y)
+M["man"] = iso_m.predict_proba(_logit(M.man_raw))[:, 1]
 mt = M[M.period == "test"].copy()
-w("万舟確率 ＝ Σ（その目の確率 × その目で決まった時に1万円以上になる確率）。補正の期間で isotonic 補正。\n")
+w(f"万舟確率 ＝ Σ（その目の確率 × その目で決まった時に1万円以上になる確率）。補正の期間でロジスティック補正"
+  f"（logit(補正後) = {iso_m.coef_[0][0]:.3f}×logit(補正前) {iso_m.intercept_[0]:+.3f}）。\n")
 w("### 4-1. 万舟確率の帯ごとの予想と実際（検証の期間）\n")
-mt["band"] = pd.cut(mt.man, [0, .05, .1, .15, .2, .25, .3, .4, .5, 1])
+mt["band"] = pd.cut(mt.man, [0, .08, .1, .12, .14, .16, .18, .2, .22, .25, .3, 1])
 t = mt.groupby("band", observed=True).agg(n=("y", "size"), pred=("man", "mean"), real=("y", "mean"))
 w("| 万舟確率の帯 | 件数 | 予想の平均 | 実際の万舟率 |\n|---|---|---|---|")
 for k, r in t.iterrows():
@@ -167,8 +175,9 @@ w("\n10等分（1＝一番堅そう、10＝一番荒れそう）: " + " / ".join
 
 
 # ---------------------------------------------------------------- 5段階の区切り
-def tier_cuts(score, y, lo=0.03, hi=0.97):
-    """一番下・一番上は 3%。真ん中3段階の区切り（分位点）は、段階ごとの実際の値の差が一番はっきりする所を探す。"""
+def tier_cuts(score, y, lo=0.03, hi=0.97, min_share=0.15):
+    """一番下・一番上は 3%。真ん中3段階の区切り（分位点）は、段階ごとの実際の値の差が一番はっきりする所を探す。
+    ただし真ん中の各段階は全体の min_share 以上にする（1つの段階に偏らないように）。"""
     s = np.asarray(score)
     qs = np.arange(0.10, 0.91, 0.025)
     best = None
@@ -184,7 +193,7 @@ def tier_cuts(score, y, lo=0.03, hi=0.97):
             ok = True
             for k in range(3):
                 yy = ym[g == k]
-                if len(yy) < 0.1 * len(ym):
+                if len(yy) < min_share * len(s):
                     ok = False
                 ss += len(yy) * (yy.mean() - overall) ** 2 if len(yy) else 0
             if ok and (best is None or ss > best[0]):
@@ -193,7 +202,7 @@ def tier_cuts(score, y, lo=0.03, hi=0.97):
 
 
 MAN_LABELS = ["鉄板", "堅め", "普通", "荒れ気味", "大荒れ"]
-cuts, qq = tier_cuts(mc_s := iso_m.predict(mc.man_raw), mc.y)
+cuts, qq = tier_cuts(M[M.period == "calib"].man.values, M[M.period == "calib"].y.values)
 M["tier"] = np.digitize(M.man, cuts, right=True)
 w("\n### 4-2. 万舟確率の5段階（区切りは補正の期間で決め、検証の期間で確認）\n")
 w("区切り（万舟確率）：" + " / ".join(f"{MAN_LABELS[i]}｜{MAN_LABELS[i + 1]} = {pct(c)}" for i, c in enumerate(cuts))
@@ -235,6 +244,12 @@ for rid, d in C.groupby("rid"):
     rec["p10"] = s10.p.sum()
     rec["syn10"] = synthetic_odds(s10.odds)
     rec["ev10"] = rec["p10"] * rec["syn10"]
+    m = (1 / d.odds) / (1 / d.odds).sum()           # 人気（オッズ）の確率
+    r_ = d.p / m                                     # AIの確率 ÷ 人気の確率
+    rec["kl"] = float((d.p * np.log(d.p / m)).sum())                  # AIと人気のズレの大きさ
+    rec["pv"] = float((s10.p * np.log(r_.head(10))).sum())            # AIの推す10点の割安さ
+    rec["maxr10"] = float(r_.head(10).max())                         # 推す10点の中で一番割安な目
+    rec["ent_p"] = float(-(d.p * np.log(d.p)).sum())                 # AIから見た混戦度（荒れやすさ）
     # AIの本命と人気の本命
     rec["ai_fav"] = d.groupby("b1").p.sum().idxmax()
     rec["pop_fav"] = d.assign(io=1 / d.odds).groupby("b1").io.sum().idxmax()
@@ -261,9 +276,10 @@ pt = P[P.period == "test"]
 w(f"検証の期間で、AIの本命と人気（3連単オッズから頭ごとに集計）の本命がズレたレース：{pct((pt.ai_fav != pt.pop_fav).mean())}")
 
 # ---------------------------------------------------------------- 狙い目度
-w("\n## 6. 狙い目度（案と検証）\n")
-w("材料：AIのおすすめ10点の期待回収率 ＝ 10点の当たる確率（補正後）× 10点の合成オッズ。"
-  "AIの予想と人気がズレてAIが推す目のオッズが高いほど大きくなる。\n")
+w("\n## 6. 狙い目度の候補の検証\n")
+w("評価：候補の値でレースを5等分し、それぞれで「AIのおすすめ10点を1万円振り分けで買った時の実際の回収率」を見る。"
+  "1つの欄の誤差の目安は ±1.1〜1.2pt（標準誤差）。\n")
+P["roi10"] = P["AIのおすすめ 10点|ret"] / P["AIのおすすめ 10点|bet"].replace(0, np.nan)
 ref = P[P.period == "calib"]
 
 
@@ -272,32 +288,38 @@ def prank(v, refv):
     return np.searchsorted(refv, v, side="right") / len(refv)
 
 
-P["s_ev"] = prank(P.ev10, ref.ev10)
 P["s_mix"] = 0.5 * prank(P.ev10, ref.ev10) + 0.5 * prank(P.man, ref.man)
-P["roi10"] = P["AIのおすすめ 10点|ret"] / P["AIのおすすめ 10点|bet"].replace(0, np.nan)
-NERAI = ["見送り", "様子見", "普通", "狙い目", "激アツ"]
-w("候補A：期待回収率だけ。候補B：期待回収率と万舟確率の順位を半々で足したもの。\n")
-w("評価：段階ごとの「AIのおすすめ10点を1万円振り分けで買った時の実際の回収率」。\n")
+CANDS = [("ev10", "A：AIのおすすめ10点の期待回収率（当たる確率×合成オッズ）"),
+         ("s_mix", "B：Aと万舟確率を半々"),
+         ("kl", "C：120通り全体でのAIと人気のズレの大きさ"),
+         ("pv", "D：AIの推す10点の割安さ（確率で重みをつけた log(AIの確率÷人気の確率)）"),
+         ("maxr10", "E：AIの推す10点の中で一番割安な目の AI÷人気"),
+         ("man", "F：万舟確率"),
+         ("ent_p", "G：AIから見た混戦度（120通りの確率の散らばり）")]
+w("| 候補 | 補正の期間：5等分の回収率（低い→高い） | 検証の期間：5等分の回収率（低い→高い） |\n|---|---|---|")
+for sc, label in CANDS:
+    cells = []
+    for per in ["calib", "test"]:
+        d = P[P.period == per].copy()
+        d["q"] = pd.qcut(d[sc].rank(method="first"), 5, labels=False)
+        g = d.groupby("q").apply(lambda x: x["AIのおすすめ 10点|ret"].sum() / x["AIのおすすめ 10点|bet"].sum())
+        cells.append(" / ".join(pct(v) for v in g))
+    w(f"| {label} | " + " | ".join(cells) + " |")
+
+w("\n### 6-1. 1つ1つの目で見た「AIと人気のズレ」（同じオッズ帯の中で、AI÷人気の確率で5等分。100円ずつ買った時の回収率）\n")
+CC = C[C.odds.notna() & (C.odds > 0)].copy()
+CC["m"] = (1 / CC.odds) / (1 / CC.odds).groupby(CC.rid).transform("sum")
+CC["r"] = CC.p / CC.m
+CC["ob"] = pd.cut(CC.odds, [0, 10, 40, 100, 300, 1e6], labels=["10倍以下", "10〜40倍", "40〜100倍", "100〜300倍", "300倍超"])
+w("| オッズ帯 | 補正の期間（AIが人気より低く見る→高く見る） | 検証の期間 |\n|---|---|---|")
+for ob in CC.ob.cat.categories:
+    cells = []
+    for per in ["calib", "test"]:
+        g = CC[(CC.ob == ob) & (CC.period == per)].copy()
+        g["q"] = pd.qcut(g.r.rank(method="first"), 5, labels=False)
+        cells.append(" / ".join(pct(v) for v in g.groupby("q").apply(lambda x: (x.hit * x.odds).sum() / len(x))))
+    w(f"| {ob} | " + " | ".join(cells) + " |")
 choice = {}
-for sc, label in [("s_ev", "候補A（期待回収率）"), ("s_mix", "候補B（期待回収率＋万舟確率）")]:
-    r = P[P.period == "calib"]
-    ret_ok = r["AIのおすすめ 10点|bet"] > 0
-    ycal = (r.roi10.fillna(0)).values
-    cuts_n, qn = tier_cuts(r[sc].values, ycal)
-    P[f"tier_{sc}"] = np.digitize(P[sc], cuts_n, right=True)
-    w(f"\n**{label}**（区切りの分位点 {', '.join(f'{x:.3f}' for x in qn)}）\n")
-    w("| 段階 | 補正の期間：割合 / 回収率 / 万舟率 | 検証の期間：割合 / 回収率 / 万舟率 |\n|---|---|---|")
-    spread = []
-    for k in range(5):
-        cells = []
-        for per in ["calib", "test"]:
-            d = P[(P.period == per) & (P[f"tier_{sc}"] == k)]
-            roi = d["AIのおすすめ 10点|ret"].sum() / max(d["AIのおすすめ 10点|bet"].sum(), 1)
-            cells.append(f"{pct(len(d) / (P.period == per).sum())} / {pct(roi)} / {pct(d.y.mean())}")
-            if per == "test":
-                spread.append(roi)
-        w(f"| {NERAI[k]} | " + " | ".join(cells) + " |")
-    choice[sc] = (cuts_n, spread)
 
 # ---------------------------------------------------------------- 6パターン
 w("\n## 7. 6パターンの成績（1レース1万円をオッズに合わせて振り分け、確定オッズで計算）\n")
