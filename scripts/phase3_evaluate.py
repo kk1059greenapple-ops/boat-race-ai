@@ -336,6 +336,29 @@ for per, label in [("calib", "補正の期間 2026-01-01〜06-06"), ("test", "�
         w(f"| {name} | {b.sum():,} | {pct(d.loc[b, f'{name}|hit'].mean())} | {pct(ret.sum() / bet.sum())} | "
           f"{bet.sum():,.0f}円 | {ret.sum():,.0f}円 | {ret.sum() - bet.sum():+,.0f}円 | {d.loc[b, f'{name}|syn'].median():.2f}倍（中央値） |")
 
+# ---------------------------------------------------------------- 第14章：おすすめマーク別
+w("\n## 8. おすすめマーク別の成績（第14章の試算）\n")
+w("マークのつけ方（6.5）：AIのおすすめ（N点）を 40倍未満・40〜99倍・100倍以上に分け、当たる確率の合計が一番大きい価格帯のモード。"
+  "画面では点数を選べるので、N＝10・20・30点のそれぞれでマークを決めた場合を全部出す。\n")
+CB = C[C.odds.notna() & (C.odds > 0) & C.rid.isin(P.rid)].sort_values(["rid", "p"], ascending=[True, False])
+CB["rk"] = CB.groupby("rid").cumcount() + 1
+CB["band"] = np.select([CB.odds < 40, CB.odds < 100], ["本命", "中穴"], "万舟")
+for N in [10, 20, 30]:
+    P[f"mark{N}"] = P.rid.map(CB[CB.rk <= N].groupby(["rid", "band"]).p.sum().unstack(fill_value=0).idxmax(axis=1))
+    for per, label in [("calib", "補正の期間"), ("test", "検証の期間")]:
+        d = P[P.period == per]
+        w(f"\n**マークをおすすめ{N}点で決めた場合・{label}**\n")
+        w("| マーク | レース数 | " + " | ".join(n for n, _, _ in PATTERNS) + " |\n|---|---|" + "---|" * len(PATTERNS))
+        for mk in ["本命", "中穴", "万舟"]:
+            x = d[d[f"mark{N}"] == mk]
+            cells = []
+            for name, _, _ in PATTERNS:
+                bet, ret = x[f"{name}|bet"].sum(), x[f"{name}|ret"].sum()
+                hit = x.loc[x[f"{name}|bet"] > 0, f"{name}|hit"].mean()
+                cells.append("-" if bet == 0 else f"{pct(hit)} / {pct(ret / bet)}")
+            w(f"| {mk} | {len(x):,} | " + " | ".join(cells) + " |")
+w("\n（各欄：的中率 / 回収率）")
+
 P.to_parquet(os.path.join(ROOT, "data/features/phase3_race_eval.parquet"), index=False)
 pickle.dump({"calib_method": method, "power_a": a_all, "iso_man": iso_m, "man_cuts": cuts, "nerai": choice},
             open(os.path.join(ROOT, "models/phase3_calibration.pkl"), "wb"))
