@@ -5,3 +5,6 @@ __pycache__/
 .streamlit/secrets.toml
 # 取り込み元の生データ（git clone した Open API のリポジトリ）は再取得できるので入れない
 data/raw/
+
+# 整えたデータは scripts/fetch_history.sh と python -m boatrace_ai.ingest で再生成できる
+data/processed/*.parquet
