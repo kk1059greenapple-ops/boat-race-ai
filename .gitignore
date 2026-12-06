@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.streamlit/secrets.toml
+# 取り込み元の生データ（git clone した Open API のリポジトリ）は再取得できるので入れない
+data/raw/
