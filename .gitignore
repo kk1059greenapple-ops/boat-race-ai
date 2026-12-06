@@ -10,3 +10,4 @@ data/raw/
 data/processed/*.parquet
 data/features/
 models/*.pkl
+tests/fixtures/*.html
