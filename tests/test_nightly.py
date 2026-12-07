@@ -21,10 +21,10 @@ def combos_frame(seed=0):
 
 
 def test_make_bets_patterns_and_budget():
-    marks, rows = N.make_bets(combos_frame(), KEY)
+    marks, rows = N.make_bets(combos_frame(), KEY, manshu=0.2)
     assert set(marks) == {"mark10", "mark20", "mark30"}
     assert [r["pattern"] for r in rows] == [p[0] for p in N.PATTERNS]
-    for r, (_, band, mode, n) in zip(rows, N.PATTERNS):
+    for r, (_, band, mode, n, _m) in zip(rows, N.PATTERNS):
         stakes = [int(x) for x in r["stakes"].split(",")] if r["stakes"] else []
         assert len(stakes) == r["n"]
         if mode == "count":
@@ -37,6 +37,16 @@ def test_make_bets_patterns_and_budget():
         odds = [float(x) for x in r["odds"].split(",")] if r["odds"] else []
         lo, hi = {"ai": (0, 1e9), "honmei": (0, 40), "chuana": (40, 100), "manshu": (100, 1e9)}[band]
         assert all(lo <= o < hi for o in odds)
+
+
+def test_manshu_mode_only_when_manshu_high():
+    _, low = N.make_bets(combos_frame(), KEY, manshu=0.10)
+    _, high = N.make_bets(combos_frame(), KEY, manshu=0.15)
+    for lo, hi, p in zip(low, high, N.PATTERNS):
+        if p[4] is not None:
+            assert lo["n"] == 0 and lo["stake_total"] == 0 and hi["n"] > 0
+        else:
+            assert lo["combos"] == hi["combos"]
 
 
 def _results(tri, places):

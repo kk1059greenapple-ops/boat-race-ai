@@ -56,11 +56,15 @@ JST = dt.timezone(dt.timedelta(hours=9))
 GIVE_UP_DAYS = 3      # 結果・オッズがそろわなくても、この日数たったら進める
 EX_MEAN_DAYS = 30
 
-# (名前, セット, 決め方, 値)。決め方 count＝点数、line＝合成オッズのライン（2026-12-07 持ち主の指示で 2倍・3倍を追加）
-PATTERNS = [("AIのおすすめ 10点", "ai", "count", 10), ("AIのおすすめ 20点", "ai", "count", 20),
-            ("AIのおすすめ 30点", "ai", "count", 30), ("本命モード 6点", "honmei", "count", 6),
-            ("中穴モード 20点", "chuana", "count", 20), ("万舟モード 30点", "manshu", "count", 30),
-            ("AIのおすすめ 合成2倍", "ai", "line", 2), ("AIのおすすめ 合成3倍", "ai", "line", 3)]
+# (名前, セット, 決め方, 値, 万舟確率の下限)。決め方 count＝点数、line＝合成オッズのライン。
+# 2026-12-07 持ち主の指示：合成オッズ2倍・3倍を追加。万舟モードは万舟確率15%以上のレースだけ、10・20・30・40点
+MANSHU_MIN = 0.15
+PATTERNS = [("AIのおすすめ 10点", "ai", "count", 10, None), ("AIのおすすめ 20点", "ai", "count", 20, None),
+            ("AIのおすすめ 30点", "ai", "count", 30, None), ("本命モード 6点", "honmei", "count", 6, None),
+            ("中穴モード 20点", "chuana", "count", 20, None),
+            ("万舟モード 10点", "manshu", "count", 10, MANSHU_MIN), ("万舟モード 20点", "manshu", "count", 20, MANSHU_MIN),
+            ("万舟モード 30点", "manshu", "count", 30, MANSHU_MIN), ("万舟モード 40点", "manshu", "count", 40, MANSHU_MIN),
+            ("AIのおすすめ 合成2倍", "ai", "line", 2, None), ("AIのおすすめ 合成3倍", "ai", "line", 3, None)]
 MARK_BASES = [10, 20, 30]     # 第14章：おすすめマークを「AIのおすすめ 10・20・30点」のどれで付けるか（全部記録）
 REFUND_PLACES = {14, 15, 16}  # F・L・欠場 → その艇を含む目は返還
 
@@ -218,14 +222,16 @@ def add_original(records: list[tuple], original: dict | None) -> list[tuple]:
 
 
 # ---------------------------------------------------------------- 予想と買い目
-def make_bets(d: pd.DataFrame, key: dict) -> tuple[dict, list[dict]]:
-    """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と、第9章の6パターン＋合成オッズ2倍・3倍の買い目・振り分け。
+def make_bets(d: pd.DataFrame, key: dict, manshu: float | None = None) -> tuple[dict, list[dict]]:
+    """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と、PATTERNS の買い目・振り分け（万舟モードは万舟確率 MANSHU_MIN 以上のレースだけ）。
     締切時点（確定）のオッズがある目だけから、確率の高い順に選ぶ。"""
     dd = d[d.odds.notna() & (d.odds > 0)].sort_values("p", ascending=False)
     marks = {f"mark{n}": RC.recommend_mark(RC.make_sets(dd, "count", n)[0]) for n in MARK_BASES}
     rows = []
-    for name, band, mode, n in PATTERNS:
+    for name, band, mode, n, man_min in PATTERNS:
         s = next(x for x in RC.make_sets(dd, mode, n) if x.key == band).rows   # ラインで「見送り」なら空（買わない）
+        if man_min is not None and (manshu is None or manshu < man_min):
+            s = s.iloc[0:0]                                                    # 万舟確率が下限未満のレースは買わない
         stake = allocate_equal_payout(s.odds.values) if len(s) else np.zeros(0, dtype=int)
         rows.append(dict(key, pattern=name, n=len(s), combos=",".join(s.combo), stakes=",".join(map(str, stake)),
                          odds=",".join(f"{o:g}" for o in s.odds), p_total=float(s.p.sum()),
@@ -273,7 +279,7 @@ def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.As
             race[f"win{b}"] = float(pr.win.get(b, 0.0))
         C_rows.append(d.assign(**key)[KEY + ["combo", "p", "odds"]])
         if o:
-            marks, rows = make_bets(d, key)
+            marks, rows = make_bets(d, key, pr.manshu)
             race.update(marks)
             S_rows += rows
         R_rows.append(race)
