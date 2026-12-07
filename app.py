@@ -66,14 +66,18 @@ def manshu_odds_model():
 
 
 def manshu_with_odds(pred, odds: dict):
-    """万舟確率特化（オッズ込み）。オッズが無い・モデルが無い時は None。"""
+    """万舟確率特化（オッズ込み）と、当てはまった条件（A・B）。オッズが無い・モデルが無い時は (None, [])。"""
     if not odds:
-        return None
+        return None, []
     c = pred.combos
     w = (rd.exhibition.weather if rd.exhibition else {}) or {}
     f = MO.race_features(c.b1.values, c.p.values, c.combo.map(odds).astype(float).values, pred.manshu, stadium, race_no,
                          rd.program.grade if rd.program else None, w.get("pv_wind"), w.get("pv_wave"))
-    return MO.predict(manshu_odds_model(), f)
+    mo = MO.predict(manshu_odds_model(), f)
+    if mo is None:
+        return None, []
+    f["mo"] = mo
+    return mo, MO.matched_conditions(f)
 
 
 @st.cache_resource
@@ -268,13 +272,29 @@ if res:
   <div class='big'>{pct(pred.manshu)}<span class='badge' style='background:{color};color:white'>{pred.manshu_tier}</span></div>
 </div>
 """, unsafe_allow_html=True)
-    mo = manshu_with_odds(pred, latest)
-    if mo is not None:
+    mo, conds = manshu_with_odds(pred, latest)
+    if mo is not None and conds:
+        # 条件A・Bに当てはまる時は、過去にその条件のレースで実際に万舟が出た割合を出す（2026-12-07 持ち主の指示）
+        top = max(conds, key=lambda k: MO.CONDITION_STATS[k]["manshu_rate"])
+        lines = "".join(f"<div class='small'>🎯 <b>条件{k}に当てはまります</b>（{MO.CONDITION_TEXT[k]}）："
+                        f"過去にこの条件のレースで万舟が出た割合 {pct(MO.CONDITION_STATS[k]['manshu_rate'])}"
+                        f"（2026年・{MO.CONDITION_STATS[k]['races']}レース）</div>" for k in conds)
+        st.markdown(f"""
+<div class='card'>
+  <div class='label'>万舟確率（特化・オッズ込み） <span class='small'>…条件{top}に当てはまったレースの、過去の実際の万舟率。
+  買い目・5段階の表示には使っていません。締切までにオッズが動くと変わります</span></div>
+  <div class='big'>{pct(MO.CONDITION_STATS[top]["manshu_rate"])}</div>
+  {lines}
+  <div class='small'>AIの予想とオッズから計算した確率は {pct(mo)}</div>
+</div>
+""", unsafe_allow_html=True)
+    elif mo is not None:
         st.markdown(f"""
 <div class='card'>
   <div class='label'>万舟確率（特化・オッズ込み） <span class='small'>…AIの予想と今のオッズの両方から計算した参考の数字。
   買い目・5段階の表示には使っていません。締切までにオッズが動くと変わります</span></div>
   <div class='big'>{pct(mo)}</div>
+  <div class='small'>条件A・Bには当てはまりません</div>
 </div>
 """, unsafe_allow_html=True)
     st.markdown("<div class='small'>" + ("✅ オリジナル展示（1周・回り足・直線など）を確率に反映しています（途中経過版）"

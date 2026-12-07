@@ -72,18 +72,8 @@ PATTERNS = [("AIのおすすめ 10点", "ai", "count", 10, None), ("AIのおす�
             ("万舟モード 条件B 30点", "manshu", "count", 30, "B")]
 
 
-def _cond_a(f: dict) -> bool:
-    """条件A：特化25%以上・1号艇の人気上の1着率40%未満・G3以上（grade 1〜4）。"""
-    return f["mo"] >= 0.25 and f["mkt_win1"] < 0.40 and f["grade"] < 5
+# 2026-12-07 持ち主の指示：万舟確率特化（オッズ込み）で絞った万舟モード。条件の中身は manshu_odds.CONDITIONS
 
-
-def _cond_b(f: dict) -> bool:
-    """条件B：特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目にAIが付けた確率が人気（オッズから出した確率）より小さい。"""
-    return f["mo"] >= 0.20 and f["ai_fav_is_pop"] == 0 and f["ai_p_on_100x"] < max(f["mkt_manshu"], 1e-3)
-
-
-# 2026-12-07 持ち主の指示：万舟確率特化（オッズ込み）で絞った万舟モード。2026年の過去レースで条件を探した候補を、これからの成績で確かめる
-CONDITIONS = {"A": _cond_a, "B": _cond_b}
 MARK_BASES = [10, 20, 30]     # 第14章：おすすめマークを「AIのおすすめ 10・20・30点」のどれで付けるか（全部記録）
 REFUND_PLACES = {14, 15, 16}  # F・L・欠場 → その艇を含む目は返還
 
@@ -263,12 +253,7 @@ def make_bets(d: pd.DataFrame, key: dict, manshu: float | None = None, feats: di
 
 
 def _cond_ok(name: str, feats: dict | None) -> bool:
-    if not feats or feats.get("mo") is None:
-        return False
-    try:
-        return bool(CONDITIONS[name](feats))
-    except (TypeError, ValueError):   # grade が無い時など（NaN の比較は False になる）
-        return False
+    return MO.cond_ok(name, feats)
 
 
 def _history_ok(assets: P.Assets, date: str) -> bool:

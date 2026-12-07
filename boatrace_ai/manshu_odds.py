@@ -65,6 +65,37 @@ def race_features(b1, p, odds, ai_manshu, stadium, race_number, grade, pv_wind, 
     }
 
 
+# ---- 条件A・B（2026-12-07 持ち主の指示）。feats＝race_features の結果 ＋ "mo"（特化の確率）
+def _cond_a(f: dict) -> bool:
+    """条件A：特化25%以上・1号艇の人気上の1着率40%未満・G3以上（grade 1〜4）。"""
+    return f["mo"] >= 0.25 and f["mkt_win1"] < 0.40 and f["grade"] < 5
+
+
+def _cond_b(f: dict) -> bool:
+    """条件B：特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目にAIが付けた確率が人気（オッズから出した確率）より小さい。"""
+    return f["mo"] >= 0.20 and f["ai_fav_is_pop"] == 0 and f["ai_p_on_100x"] < max(f["mkt_manshu"], 1e-3)
+
+
+CONDITIONS = {"A": _cond_a, "B": _cond_b}
+CONDITION_TEXT = {"A": "特化25%以上・1号艇の人気上の1着率40%未満・G3以上",
+                  "B": "特化20%以上・AIの本命と人気の本命が違う・AIが100倍以上の目を人気ほど来ると見ていない"}
+# 2026年1月1日〜12月6日の全レース（約5万2千、確定オッズ）で、その条件に当てはまったレースの実際の万舟率（3連単1万円以上）
+CONDITION_STATS = {"A": {"races": 288, "manshu_rate": 0.378}, "B": {"races": 340, "manshu_rate": 0.312}}
+
+
+def cond_ok(name: str, feats: dict | None) -> bool:
+    if not feats or feats.get("mo") is None:
+        return False
+    try:
+        return bool(CONDITIONS[name](feats))
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def matched_conditions(feats: dict | None) -> list[str]:
+    return [k for k in CONDITIONS if cond_ok(k, feats)]
+
+
 def load(path: str = PATH) -> dict | None:
     return pickle.load(open(path, "rb")) if os.path.exists(path) else None
 
