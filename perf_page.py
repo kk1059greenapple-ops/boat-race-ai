@@ -20,7 +20,13 @@ def _bets(version: float) -> pd.DataFrame:
 SHORT = {"AIのおすすめ 10点": "AI 10点", "AIのおすすめ 20点": "AI 20点", "AIのおすすめ 30点": "AI 30点",
          "本命モード 6点": "本命 6点", "中穴モード 20点": "中穴 20点", "万舟モード 10点": "万舟 10点", "万舟モード 20点": "万舟 20点",
          "万舟モード 30点": "万舟 30点", "万舟モード 40点": "万舟 40点",
-         "AIのおすすめ 合成2倍": "AI 合成2倍", "AIのおすすめ 合成3倍": "AI 合成3倍"}
+         "AIのおすすめ 合成2倍": "AI 合成2倍", "AIのおすすめ 合成3倍": "AI 合成3倍",
+         "万舟モード 条件A 10点": "万舟A 10点", "万舟モード 条件A 20点": "万舟A 20点", "万舟モード 条件A 30点": "万舟A 30点",
+         "万舟モード 条件B 10点": "万舟B 10点", "万舟モード 条件B 20点": "万舟B 20点", "万舟モード 条件B 30点": "万舟B 30点"}
+CONDITION_NOTE = ('<div class="small">万舟モードは万舟確率15%以上のレースだけ。'
+                  '万舟A：万舟確率特化（オッズ込み）25%以上・1号艇の人気上の1着率40%未満・G3以上のレースだけ。'
+                  '万舟B：特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目をAIが人気ほど来ると見ていないレースだけ。'
+                  'A・Bは2026年の過去レースから探した候補で、これからの成績で確かめるためのもの（2026-12-08の朝の記録＝12-07分から）。</div>')
 WEEKDAY = "月火水木金土日"
 TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
 
@@ -80,6 +86,7 @@ def render() -> None:
 
     st.markdown("##### パターンごと")
     st.markdown(_table(PF.summarize(x)), unsafe_allow_html=True)
+    st.markdown(CONDITION_NOTE, unsafe_allow_html=True)
 
     st.markdown("##### おすすめマーク別")
     base = st.radio("マークを付ける基準（AIのおすすめの点数）", MARK_BASES, horizontal=True, index=0,

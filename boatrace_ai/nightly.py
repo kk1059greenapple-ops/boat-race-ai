@@ -65,7 +65,25 @@ PATTERNS = [("AIのおすすめ 10点", "ai", "count", 10, None), ("AIのおす�
             ("中穴モード 20点", "chuana", "count", 20, None),
             ("万舟モード 10点", "manshu", "count", 10, MANSHU_MIN), ("万舟モード 20点", "manshu", "count", 20, MANSHU_MIN),
             ("万舟モード 30点", "manshu", "count", 30, MANSHU_MIN), ("万舟モード 40点", "manshu", "count", 40, MANSHU_MIN),
-            ("AIのおすすめ 合成2倍", "ai", "line", 2, None), ("AIのおすすめ 合成3倍", "ai", "line", 3, None)]
+            ("AIのおすすめ 合成2倍", "ai", "line", 2, None), ("AIのおすすめ 合成3倍", "ai", "line", 3, None),
+            ("万舟モード 条件A 10点", "manshu", "count", 10, "A"), ("万舟モード 条件A 20点", "manshu", "count", 20, "A"),
+            ("万舟モード 条件A 30点", "manshu", "count", 30, "A"),
+            ("万舟モード 条件B 10点", "manshu", "count", 10, "B"), ("万舟モード 条件B 20点", "manshu", "count", 20, "B"),
+            ("万舟モード 条件B 30点", "manshu", "count", 30, "B")]
+
+
+def _cond_a(f: dict) -> bool:
+    """条件A：特化25%以上・1号艇の人気上の1着率40%未満・G3以上（grade 1〜4）。"""
+    return f["mo"] >= 0.25 and f["mkt_win1"] < 0.40 and f["grade"] < 5
+
+
+def _cond_b(f: dict) -> bool:
+    """条件B：特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目にAIが付けた確率が人気（オッズから出した確率）より小さい。"""
+    return f["mo"] >= 0.20 and f["ai_fav_is_pop"] == 0 and f["ai_p_on_100x"] < max(f["mkt_manshu"], 1e-3)
+
+
+# 2026-12-07 持ち主の指示：万舟確率特化（オッズ込み）で絞った万舟モード。2026年の過去レースで条件を探した候補を、これからの成績で確かめる
+CONDITIONS = {"A": _cond_a, "B": _cond_b}
 MARK_BASES = [10, 20, 30]     # 第14章：おすすめマークを「AIのおすすめ 10・20・30点」のどれで付けるか（全部記録）
 REFUND_PLACES = {14, 15, 16}  # F・L・欠場 → その艇を含む目は返還
 
@@ -223,21 +241,34 @@ def add_original(records: list[tuple], original: dict | None) -> list[tuple]:
 
 
 # ---------------------------------------------------------------- 予想と買い目
-def make_bets(d: pd.DataFrame, key: dict, manshu: float | None = None) -> tuple[dict, list[dict]]:
-    """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と、PATTERNS の買い目・振り分け（万舟モードは万舟確率 MANSHU_MIN 以上のレースだけ）。
+def make_bets(d: pd.DataFrame, key: dict, manshu: float | None = None, feats: dict | None = None) -> tuple[dict, list[dict]]:
+    """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と、PATTERNS の買い目・振り分け。
+    万舟モードは万舟確率 MANSHU_MIN 以上のレースだけ。条件A・B は feats（MO.race_features ＋ "mo"＝特化）が条件に合うレースだけ。
     締切時点（確定）のオッズがある目だけから、確率の高い順に選ぶ。"""
     dd = d[d.odds.notna() & (d.odds > 0)].sort_values("p", ascending=False)
     marks = {f"mark{n}": RC.recommend_mark(RC.make_sets(dd, "count", n)[0]) for n in MARK_BASES}
     rows = []
     for name, band, mode, n, man_min in PATTERNS:
         s = next(x for x in RC.make_sets(dd, mode, n) if x.key == band).rows   # ラインで「見送り」なら空（買わない）
-        if man_min is not None and (manshu is None or manshu < man_min):
+        if isinstance(man_min, str):
+            if not _cond_ok(man_min, feats):
+                s = s.iloc[0:0]                                                # 条件に合わないレースは買わない
+        elif man_min is not None and (manshu is None or manshu < man_min):
             s = s.iloc[0:0]                                                    # 万舟確率が下限未満のレースは買わない
         stake = allocate_equal_payout(s.odds.values) if len(s) else np.zeros(0, dtype=int)
         rows.append(dict(key, pattern=name, n=len(s), combos=",".join(s.combo), stakes=",".join(map(str, stake)),
                          odds=",".join(f"{o:g}" for o in s.odds), p_total=float(s.p.sum()),
                          syn_odds=synthetic_odds(s.odds) if len(s) else np.nan, stake_total=int(stake.sum())))
     return marks, rows
+
+
+def _cond_ok(name: str, feats: dict | None) -> bool:
+    if not feats or feats.get("mo") is None:
+        return False
+    try:
+        return bool(CONDITIONS[name](feats))
+    except (TypeError, ValueError):   # grade が無い時など（NaN の比較は False になる）
+        return False
 
 
 def _history_ok(assets: P.Assets, date: str) -> bool:
@@ -278,16 +309,19 @@ def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.As
                     original_status=ex.original_status)
         for b in range(1, 7):
             race[f"win{b}"] = float(pr.win.get(b, 0.0))
-        if o:   # 万舟確率特化（オッズ込み・確定オッズ）。参考の記録で、買い目には使わない
+        feats = None
+        if o:   # 万舟確率特化（オッズ込み・確定オッズ）。記録と、万舟モード条件A・B の絞り込みに使う
             mo_model = getattr(assets, "_manshu_odds", None)
             if mo_model is None:
                 mo_model = assets._manshu_odds = MO.load() or False
-            race["manshu_odds"] = MO.predict(mo_model, MO.race_features(
-                d.b1.values, d.p.values, d.odds.astype(float).values, pr.manshu, pg.stadium, pg.race_number,
-                pg.grade, w.get("pv_wind"), w.get("pv_wave"))) if mo_model else None
+            feats = MO.race_features(d.b1.values, d.p.values, d.odds.astype(float).values, pr.manshu, pg.stadium,
+                                     pg.race_number, pg.grade, w.get("pv_wind"), w.get("pv_wave"))
+            race["manshu_odds"] = MO.predict(mo_model, feats) if mo_model else None
+            if feats is not None:
+                feats["mo"] = race["manshu_odds"]
         C_rows.append(d.assign(**key)[KEY + ["combo", "p", "odds"]])
         if o:
-            marks, rows = make_bets(d, key, pr.manshu)
+            marks, rows = make_bets(d, key, pr.manshu, feats)
             race.update(marks)
             S_rows += rows
         R_rows.append(race)

@@ -43,10 +43,27 @@ def test_manshu_mode_only_when_manshu_high():
     _, low = N.make_bets(combos_frame(), KEY, manshu=0.10)
     _, high = N.make_bets(combos_frame(), KEY, manshu=0.15)
     for lo, hi, p in zip(low, high, N.PATTERNS):
-        if p[4] is not None:
+        if isinstance(p[4], str):
+            assert lo["n"] == 0 and hi["n"] == 0          # 条件A・B は特化の材料が無ければ買わない
+        elif p[4] is not None:
             assert lo["n"] == 0 and lo["stake_total"] == 0 and hi["n"] > 0
         else:
             assert lo["combos"] == hi["combos"]
+
+
+def test_condition_patterns_follow_feats():
+    base = dict(mo=0.30, mkt_win1=0.30, grade=4.0, ai_fav_is_pop=0, ai_p_on_100x=0.05, mkt_manshu=0.10)
+    def n_of(feats, cond):
+        _, rows = N.make_bets(combos_frame(), KEY, manshu=0.20, feats=feats)
+        return {r["pattern"]: r["n"] for r in rows if f"条件{cond}" in r["pattern"]}
+    assert all(v > 0 for v in n_of(base, "A").values()) and all(v > 0 for v in n_of(base, "B").values())
+    assert all(v == 0 for v in n_of(dict(base, grade=5.0), "A").values())       # 一般戦は条件Aに入らない
+    assert all(v == 0 for v in n_of(dict(base, mo=0.22), "A").values())          # 特化25%未満
+    assert all(v > 0 for v in n_of(dict(base, mo=0.22), "B").values())           # 条件Bは20%以上でよい
+    assert all(v == 0 for v in n_of(dict(base, ai_fav_is_pop=1), "B").values())  # 本命が同じなら入らない
+    assert all(v == 0 for v in n_of(dict(base, ai_p_on_100x=0.2), "B").values())
+    assert all(v == 0 for v in n_of(dict(base, mo=None), "A").values())          # 特化が無ければ買わない
+    assert all(v == 0 for v in n_of(dict(base, grade=float("nan")), "A").values())
 
 
 def _results(tri, places):
