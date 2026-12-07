@@ -19,16 +19,16 @@
 
 boaters は GitHub Actions（クラウドのサーバー）からのアクセスを断る（403）ため、
 クラウドでは GitHub 上の公開データ（Boatrace Open API・turnmark）だけを使い、
-オリジナル展示だけは持ち主の Mac で取ります。
+オリジナル展示だけは持ち主の Mac で取ります（Mac が起きていれば時間帯は問わない）。
 
 | どこで | いつ（日本時間） | やること |
 |---|---|---|
 | GitHub Actions `nightly` | 毎朝 7:30 | 前の日の全レースに予想をかけ（展示の進入・確定オッズ）、6パターンの買い目を記録し、結果で答え合わせ。過去成績のスナップショットを1日進める |
 | GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
-| Mac（launchd） | 30分ごとに起動。夜 23:00〜6:00 の間だけ取る | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
+| Mac（launchd） | 30分ごとに起動。Mac が起きていればいつでも | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
 
 - `nightly` は、Open API の結果の最終版と turnmark のオッズがそろうまで待ちます（3日たったら、そろっていなくても進めます）。
-- Mac がスリープしている間は動きません。夜に Mac が起きていれば、取っていない日の分を古い順に取ります。
+- Mac がスリープしている間は動きません。Mac が起きていれば、取っていない日の分を古い順に取ります（その日のレースは 23:00 以降）。
 - Mac の係の設定：`bash scripts/setup_mac_collector.sh`（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。
 
 手元で動かす時：

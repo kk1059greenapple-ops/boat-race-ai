@@ -4,10 +4,10 @@ boaters は GitHub Actions からのアクセスを断るため、オリジナ�
 終わったレースのオリジナル展示は boaters に残り続けるので、その晩に取れなくても、後からまとめて取れる。
 
 - 30分ごとに起動される（launchd。scripts/setup_mac_collector.sh で設定）。
-- 夜 23:00〜翌 6:00（日本時間）の間だけ取る（2026-12-07 持ち主の決定。指示書 3.5 の「夜間のみ」）。
-  6:00 を過ぎたら、途中でも止めて、次の晩に続きから取る。連続5回エラーで止まったら、12時間は取りに行かない。
+- 時間帯は問わず、Mac が起きていれば取る（2026-12-07 持ち主の決定。指示書 3.5 の「大量取得は夜間のみ」を、持ち主の判断で変更）。
+  1本ずつ・2秒以上あける決まりはそのまま。連続5回エラーで止まったら、12時間は取りに行かない。
 - まだ取っていない日を古い順に取る（config/settings.json の original_collect.start_date から）。
-  23:00 以降は、その日のレースも取る（全レースが終わっているため）。
+  その日のレースは 23:00 以降に取る（全レースが終わっているため）。それまでは前の日までの分。
 - 1レース1ページ（直前情報・オリジナル展示のページ）。1本ずつ・2秒以上あける。429/503 は待つ。連続5回エラーで止める。
 - 1日分取り終わるごとに、data/nightly/YYYY/YYYYMMDD/original.json.gz と original.parquet を GitHub に送る。
 
@@ -33,7 +33,7 @@ from . import fetch
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NIGHTLY = os.environ.get("BOATRACE_NIGHTLY_DIR", os.path.join(ROOT, "data", "nightly"))
 JST = dt.timezone(dt.timedelta(hours=9))
-WINDOW_START, WINDOW_END = 23, 6
+WINDOW_START = 23            # この時刻以降は、その日のレースも取る
 PROGRAMS = "https://raw.githubusercontent.com/boatraceopenapi/programs/gh-pages/docs/v2/{y}/{ymd}.json"
 FINAL = ("ok", "no_data")     # これ以上取り直さない状態
 PAUSE_HOURS = 12              # 連続エラーで止まったら、この時間は取りに行かない
@@ -46,7 +46,8 @@ class OutOfWindow(Exception):
 
 
 def in_window(now: dt.datetime) -> bool:
-    return now.hour >= WINDOW_START or now.hour < WINDOW_END
+    """取ってよい時間帯か。2026-12-07 の持ち主の決定で、いつでも取る（夜間に限らない）。"""
+    return True
 
 
 def start_date() -> dt.date:

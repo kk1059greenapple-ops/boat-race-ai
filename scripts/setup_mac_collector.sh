@@ -1,7 +1,7 @@
 #!/bin/bash
-# Mac で「オリジナル展示を夜 23:00〜6:00 に自動で取る係」を設定する（boatrace_ai/original.py）。
+# Mac で「オリジナル展示を自動で取る係」を設定する（boatrace_ai/original.py）。
 # - 作業用のフォルダとは別に、~/Library/Application Support/boat-race-ai-collector にリポジトリを用意して動かす
-# - 30分ごとに起動し、夜 23:00〜6:00 の間で、まだ取っていない日があれば取って GitHub に送る
+# - 30分ごとに起動し、まだ取っていない日があれば取って GitHub に送る（その日のレースは 23:00 以降）
 # - ログ：~/Library/Logs/boat-race-ai/original.log
 # 止める時：bash scripts/setup_mac_collector.sh uninstall
 set -euo pipefail
@@ -59,5 +59,5 @@ cat > "$PLIST" <<EOF
 EOF
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "設定しました：30分ごとに起動し、夜 23:00〜6:00 の間だけオリジナル展示を取ります"
+echo "設定しました：30分ごとに起動し、まだ取っていない日のオリジナル展示を取ります"
 echo "ログ：$LOGDIR/original.log"
