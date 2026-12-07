@@ -50,17 +50,29 @@ def in_window(now: dt.datetime) -> bool:
     return True
 
 
+def _settings() -> dict:
+    return json.load(open(os.path.join(ROOT, "config", "settings.json"), encoding="utf-8"))["original_collect"]
+
+
 def start_date() -> dt.date:
-    s = json.load(open(os.path.join(ROOT, "config", "settings.json"), encoding="utf-8"))
-    return dt.date.fromisoformat(s["original_collect"]["start_date"])
+    return dt.date.fromisoformat(_settings()["start_date"])
 
 
 def target_dates(now: dt.datetime) -> list[str]:
+    """取る日の順番：開始日から今日（23:00 前は昨日）までを古い順 → 過去1年分（フェーズ7）を新しい日から古い日へ。
+    過去1年分は settings の backfill.enabled が true の時だけ（持ち主の OK をもらってから true にする）。"""
     end = now.date() if now.hour >= WINDOW_START else now.date() - dt.timedelta(days=1)
     d, out = start_date(), []
     while d <= end:
         out.append(d.isoformat())
         d += dt.timedelta(days=1)
+    bf = _settings().get("backfill", {})
+    if bf.get("enabled"):
+        d, first = dt.date.fromisoformat(bf["to"]), dt.date.fromisoformat(bf["from"])
+        while d >= first:
+            if d.isoformat() not in out:
+                out.append(d.isoformat())
+            d -= dt.timedelta(days=1)
     return out
 
 
@@ -192,8 +204,10 @@ def main(argv=None) -> None:
         return
     if not a.no_push:
         git("pull", "-q", "--rebase", "origin", "main", check=False)
+    current = None
     try:
         for date in ([a.date] if a.date else target_dates(now)):
+            current = date
             raw = load(date)
             if raw.get("complete"):
                 continue
@@ -203,14 +217,13 @@ def main(argv=None) -> None:
             if not a.no_push:
                 push_day(date)
     except OutOfWindow:
-        log.info("6:00 を過ぎたので止めます（次の晩に続きから取ります）")
+        log.info("取る時間帯を過ぎたので止めます（次回、続きから取ります）")
     except fetch.FetchStopped as e:
         log.error("連続エラーで止めました（%d時間は取りに行きません）: %s", PAUSE_HOURS, e)
         open(stop_file, "w").write(f"{dt.datetime.now(JST).isoformat()} {e}\n")
     finally:
-        if not a.no_push:
-            for date in target_dates(now)[-3:]:
-                push_day(date)
+        if not a.no_push and current:
+            push_day(current)       # 途中で止まった日も、取れた分は送る
 
 
 if __name__ == "__main__":
