@@ -48,8 +48,9 @@ def _assets(version: tuple):
 def assets():
     """モデル・過去成績のファイルが毎晩・毎月の処理で更新されたら読み直す。"""
     files = ["phase3_model.pkl", "history_snapshot.pkl", "stadium_ex_mean.json"]
+    extra = [os.path.join(P.ROOT, "config", "settings.json"), os.path.join(P.MODELS, "original_adjust.json")]
     return _assets(tuple(os.path.getmtime(os.path.join(P.MODELS, f)) for f in files)
-                   + (os.path.getmtime(os.path.join(P.ROOT, "config", "settings.json")),))
+                   + tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in extra))
 
 
 @st.cache_resource
@@ -242,6 +243,9 @@ if res:
   <div class='big'>{pct(pred.manshu)}<span class='badge' style='background:{color};color:white'>{pred.manshu_tier}</span></div>
 </div>
 """, unsafe_allow_html=True)
+    st.markdown("<div class='small'>" + ("✅ オリジナル展示（1周・回り足・直線など）を確率に反映しています（途中経過版）"
+                if getattr(pred, "original_used", False) else "オリジナル展示が無いので、反映していません")
+                + "</div>", unsafe_allow_html=True)
 
     # 4-2. 本命
     fav = pred.favorite

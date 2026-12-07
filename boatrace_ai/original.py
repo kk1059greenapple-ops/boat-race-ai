@@ -206,11 +206,16 @@ def main(argv=None) -> None:
         git("pull", "-q", "--rebase", "origin", "main", check=False)
     current = None
     try:
-        for date in ([a.date] if a.date else target_dates(now)):
-            current = date
+        tried: set[str] = set()
+        while True:
+            # 1日取るごとに順番を見直す（過去1年分を取っている途中でも、23:00 を過ぎたらその日の分を先に取る）
+            todo = [d for d in ([a.date] if a.date else target_dates(dt.datetime.now(JST)))
+                    if d not in tried and not load(d).get("complete")]
+            if not todo:
+                break
+            date = current = todo[0]
+            tried.add(date)
             raw = load(date)
-            if raw.get("complete"):
-                continue
             log.info("%s: 取得を始めます（取得済み %d レース）", date, sum(v.get("status") in FINAL for v in raw["races"].values()))
             raw = collect_day(date, a.force, a.limit)
             log.info("%s: %s", date, "そろいました" if raw["complete"] else "まだ取れていないレースがあります")

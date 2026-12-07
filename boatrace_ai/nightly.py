@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import json
 import logging
 import os
@@ -178,6 +179,41 @@ def records_from_open(programs: dict, previews: dict | None) -> list[tuple]:
     return out
 
 
+def original_for_day(date: str) -> dict | None:
+    """Mac が取って GitHub に送ったその日のオリジナル展示（original.json.gz）。全レース取り終わっていなければ None。
+    戻り値：(場, レース) → 艇ごとの値の辞書のリスト。"""
+    path = os.path.join(day_dir(date), "original.json.gz")
+    if not os.path.exists(path):
+        return None
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        raw = json.load(f)
+    if not raw.get("complete"):
+        return None
+    out = {}
+    for rec in raw["races"].values():
+        ex = rec.get("exhibition")
+        if ex:
+            out[(int(ex["stadium"]), int(ex["race_number"]))] = (ex.get("original_status", ""), ex["boats"])
+    return out
+
+
+def add_original(records: list[tuple], original: dict | None) -> list[tuple]:
+    """Open API の展示に、オリジナル展示（1周・半周・回り足・直線）を足す。"""
+    if not original:
+        return records
+    items = ("ot_isshu", "ot_hanshu", "ot_mawariashi", "ot_chokusen")
+    for pg, ex in records:
+        o = original.get((pg.stadium, pg.race_number))
+        if ex is None or o is None:
+            continue
+        status, boats = o
+        ob = {b.get("boat"): b for b in boats}
+        for b in ex.boats:
+            b.update({k: ob.get(b["boat"], {}).get(k) for k in items})
+        ex.original_status = status
+    return records
+
+
 # ---------------------------------------------------------------- 予想と買い目
 def make_bets(d: pd.DataFrame, key: dict) -> tuple[dict, list[dict]]:
     """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と第9章の6パターンの買い目・振り分け。
@@ -228,7 +264,8 @@ def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.As
         race.update(predicted=True, has_odds=bool(o), entry=json.dumps({str(b): int(c) for b, c in entry.items()}),
                     manshu=pr.manshu, manshu_tier=pr.manshu_tier, favorite=pr.favorite,
                     favorite_win=float(pr.win.max()), popular_favorite=RC.popular_favorite(o),
-                    history_date=assets.snapshot["last_date"])
+                    history_date=assets.snapshot["last_date"], original_used=pr.original_used,
+                    original_status=ex.original_status)
         for b in range(1, 7):
             race[f"win{b}"] = float(pr.win.get(b, 0.0))
         C_rows.append(d.assign(**key)[KEY + ["combo", "p", "odds"]])
@@ -382,10 +419,14 @@ def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
         log.info("%s: まだそろっていません（結果 %d/%d、最終版=%s、オッズ=%s）。次回にやり直します",
                  date, n_res, n_prog, final, odds is not None)
         return False
+    original = original_for_day(date)
+    if original is None and assets.original_adjust and age < GIVE_UP_DAYS:
+        log.info("%s: オリジナル展示（Mac が取る）がまだそろっていません。次回にやり直します", date)
+        return False
     status = {"date": date, "processed_at": dt.datetime.now(JST).isoformat(timespec="seconds"),
               "races_in_program": n_prog, "races_with_result": n_res, "results_final": bool(final),
-              "odds_races": len(odds or {})}
-    status.update(predict_day(date, records_from_open(prog, prev), odds, assets))
+              "odds_races": len(odds or {}), "original": original is not None}
+    status.update(predict_day(date, add_original(records_from_open(prog, prev), original), odds, assets))
     RR, RB = results_frame(res, date) if res else (pd.DataFrame(columns=KEY + ["technique", "trifecta"]),
                                                   pd.DataFrame(columns=KEY + ["boat", "place_raw"]))
     out = day_dir(date)

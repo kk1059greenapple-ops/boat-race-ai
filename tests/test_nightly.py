@@ -99,3 +99,17 @@ def test_records_from_open_absent_and_zero():
     assert ex.boats[5]["ex_time"] is None and ex.has_exhibition and ex.weather["pv_wind"] == 3
     (pg2, ex2), = N.records_from_open(prog, None)
     assert ex2 is None and not any(r["absent"] for r in pg2.racers)
+
+
+def test_add_original_merges_values():
+    prog = {"programs": [{"race_date": "2026-12-06", "race_stadium_number": 2, "race_number": 1, "race_grade_number": 5,
+                          "race_title": "t", "race_subtitle": "s", "race_distance": 1800, "race_closed_at": None,
+                          "boats": [{"racer_boat_number": b, "racer_number": 4000 + b} for b in range(1, 7)]}]}
+    prev = {"previews": [{"race_stadium_number": 2, "race_number": 1,
+                          "boats": [{"racer_boat_number": b, "racer_course_number": b, "racer_exhibition_time": 6.8}
+                                    for b in range(1, 7)]}]}
+    orig = {(2, 1): ("直線なし", [{"boat": b, "ot_isshu": 37.0 + b, "ot_chokusen": None} for b in range(1, 7)])}
+    (pg, ex), = N.add_original(N.records_from_open(prog, prev), orig)
+    assert ex.original_status == "直線なし" and ex.boats[2]["ot_isshu"] == 40.0 and ex.boats[2]["ot_chokusen"] is None
+    (pg, ex), = N.add_original(N.records_from_open(prog, prev), None)
+    assert "ot_isshu" not in ex.boats[0]
