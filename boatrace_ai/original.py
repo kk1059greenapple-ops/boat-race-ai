@@ -149,7 +149,8 @@ def collect_day(date: str, force: bool = False, limit: int | None = None) -> dic
         raw["races"][k] = rec
         if len(raw["races"]) % 10 == 0:
             save(date, raw)
-    raw["complete"] = all(raw["races"].get(f"{s:02d}-{r:02d}", {}).get("status") in FINAL for s, r in races)
+    # 上限（--limit）で一部だけ取った時は「そろった」にしない（2026-12-08 の試しで起きたため）
+    raw["complete"] = not limit and all(raw["races"].get(f"{s:02d}-{r:02d}", {}).get("status") in FINAL for s, r in races)
     save(date, raw)
     write_table(date, raw)
     return raw
