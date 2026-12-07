@@ -20,6 +20,7 @@
 boaters は GitHub Actions（クラウドのサーバー）からのアクセスを断る（403）ため、
 クラウドでは GitHub 上の公開データ（Boatrace Open API・turnmark）だけを使い、
 オリジナル展示だけは持ち主の Mac で取ります（Mac が起きていれば時間帯は問わない）。
+ただし 2026-12-08 に確かめた時は、GitHub Actions から boaters を読めた（200）。`notify` はそれを使っている。また断られるようになったら、`notify` は LINE で一度だけ知らせて止まる。
 
 | どこで | いつ（日本時間） | やること |
 |---|---|---|
