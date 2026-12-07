@@ -22,7 +22,7 @@ def test_count_sets_and_bands():
     ai, hon, chu, man = RC.make_sets(d, "count", 2)
     assert list(ai.rows.combo) == ["1-2-3", "1-3-2"]
     assert list(hon.rows.combo) == ["1-2-3", "1-3-2"]          # 40倍未満
-    assert list(chu.rows.combo) == ["2-1-3", "3-1-2"]          # 40〜99倍
+    assert list(chu.rows.combo) == ["2-1-3", "3-1-2"]          # 30倍以上
     assert list(man.rows.combo) == ["4-5-6"]                    # 足りない時は出せる分だけ
     assert abs(ai.syn_odds - 1 / (1 / 3 + 1 / 5)) < 1e-9
     assert abs(ai.fair - 1 / 0.5) < 1e-9
@@ -45,10 +45,10 @@ def test_mark_and_brake():
     assert RC.popular_favorite(odds) == 1
 
 
-def test_chuana_fills_to_count_from_30x_and_up():
+def test_chuana_is_30x_and_up_without_upper_limit():
     d, _ = _d()
     chu = RC.make_sets(d, "count", 3)[2]
-    # 40〜99倍は 2-1-3・3-1-2 の2つ → 30倍以上の残り（4-5-6 の900倍）を足して3点。12倍・5倍・3倍は入れない
+    # 30倍以上（上限なし）から確率順：45倍・60倍・900倍。12倍・5倍・3倍は入れない
     assert sorted(chu.rows.combo) == ["2-1-3", "3-1-2", "4-5-6"]
     hon = RC.make_sets(d, "count", 5)[1]
     assert len(hon.rows) == 3                                   # 本命は今のまま（足りなければ出せる分だけ）

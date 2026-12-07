@@ -35,7 +35,7 @@ def test_make_bets_patterns_and_budget():
         if stakes:
             assert sum(stakes) == 10000 and all(s % 100 == 0 and s >= 100 for s in stakes)
         odds = [float(x) for x in r["odds"].split(",")] if r["odds"] else []
-        lo, hi = {"ai": (0, 1e9), "honmei": (0, 40), "chuana": (40, 100), "manshu": (100, 1e9)}[band]
+        lo, hi = {"ai": (0, 1e9), "honmei": (0, 40), "chuana": (30, 1e9), "manshu": (100, 1e9)}[band]
         assert all(lo <= o < hi for o in odds)
 
 

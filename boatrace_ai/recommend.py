@@ -11,11 +11,12 @@ import pandas as pd
 
 from .betting import synthetic_odds
 
-SETS = [("ai", "AIのおすすめ", 0, np.inf), ("honmei", "本命モード", 0, 40), ("chuana", "中穴モード", 40, 100),
+SETS = [("ai", "AIのおすすめ", 0, np.inf), ("honmei", "本命モード", 0, 40), ("chuana", "中穴モード", 30, np.inf),
         ("manshu", "万舟モード", 100, np.inf)]
 LINES = [2, 3, 5, 10]
 COUNTS = [6, 10, 15, 20, 30, 40]
-CHUANA_FILL_MIN = 30  # 点数で出す時、中穴（40〜99倍）の目が足りなければ、30倍以上の残りの目から確率の高い順に足す（2026-12-08 持ち主の指示）
+# 中穴モードは30倍以上（上限なし・100倍以上も入る）から確率の高い順（2026-12-08 持ち主の指示。前は40〜99倍）。
+# おすすめマーク（recommend_mark）の価格帯分けは今までどおり 40倍未満・40〜99倍・100倍以上。
 SMALL_PROB = 0.01   # これより小さい確率の目は、適正オッズを「目安」と表示
 
 
@@ -55,11 +56,7 @@ def make_sets(d: pd.DataFrame, mode: str, value: float, member_odds: dict | None
         else:
             cand = d[(sel >= lo) & (sel < hi)]
         if mode == "count":
-            rows = cand.head(int(value))
-            if key == "chuana" and len(rows) < int(value):
-                extra = d[(sel >= CHUANA_FILL_MIN) & ~d.index.isin(rows.index)]
-                rows = pd.concat([rows, extra.head(int(value) - len(rows))]).sort_values("p", ascending=False)
-            out.append(_finish(key, name, rows))
+            out.append(_finish(key, name, cand.head(int(value))))
             continue
         # ライン：確率の高い順に足し、次を足すと合成オッズがラインを下回る所で止める
         inv, chosen = 0.0, []

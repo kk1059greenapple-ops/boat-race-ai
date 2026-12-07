@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-BANDS = {"honmei": (0, 40), "chuana": (40, 100), "manshu": (100, np.inf)}
+BANDS = {"honmei": (0, 40), "chuana": (30, np.inf), "manshu": (100, np.inf)}
 
 
 def synthetic_odds(odds) -> float:
