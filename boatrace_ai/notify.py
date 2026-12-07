@@ -1,0 +1,211 @@
+"""条件に合うレースを見つけて LINE で知らせる（2026-12-08 持ち主の指示）。GitHub Actions で20分ごとに動かす。
+
+条件：AIのおすすめ 6点 か 10点 で、「AIの確率の合計（的中確率）60%以上」かつ「合成オッズ1.5倍以上」。
+- 締切まで MIN_LEFT〜WINDOW 分のレースだけを見る（出走表は GitHub 上の Boatrace Open API）。
+- 展示（展示タイム）が出ていて、オリジナル展示も出ている（江戸川はもともと無いので展示だけでよい）レースを、
+  boaters から展示とその時のオッズを読んで（1レース2ページ・2秒以上あけて）予想する。
+- 知らせたレースは data/notify/ に記録し、同じレースは2回知らせない。
+- LINE は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
+  無い時は送らずに画面（ログ）に出すだけ。
+- 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import os
+import sys
+
+import requests
+
+from . import fetch
+from . import nightly as N
+from . import predict as P
+from . import recommend as RC
+from .codes import STADIUMS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE_DIR = os.environ.get("BOATRACE_NOTIFY_DIR", os.path.join(ROOT, "data", "notify"))
+JST = dt.timezone(dt.timedelta(hours=9))
+WINDOW_MIN = 40        # 締切まで40分以内のレースを見る（20分ごとに動くので、1レースを2回ほど見られる）
+MIN_LEFT = 3           # 締切まで3分を切ったレースは見ない
+COND_P = 0.60
+COND_SYN = 1.5
+POINTS = (6, 10)
+NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
+APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
+LINE_PUSH = "https://api.line.me/v2/bot/message/push"
+
+log = logging.getLogger("boatrace_ai.notify")
+
+
+def _closed(pg, date: str) -> dt.datetime | None:
+    s = pg.closed_at
+    if not s:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(str(s))
+    except ValueError:
+        try:
+            t = dt.datetime.combine(dt.date.fromisoformat(date), dt.time.fromisoformat(str(s)[:5]))
+        except ValueError:
+            return None
+    return t.replace(tzinfo=JST) if t.tzinfo is None else t
+
+
+def candidates(programs: list, date: str, now: dt.datetime) -> list:
+    """締切まで MIN_LEFT〜WINDOW_MIN 分のレース（締切の早い順）。"""
+    out = []
+    for pg in programs:
+        c = _closed(pg, date)
+        if c is None:
+            continue
+        left = (c - now).total_seconds() / 60
+        if MIN_LEFT <= left <= WINDOW_MIN:
+            out.append((c, pg))
+    return [pg for _, pg in sorted(out, key=lambda x: x[0])]
+
+
+def mark_absent(pg, ex) -> None:
+    """展示で、進入も展示タイムも無い艇（他の艇には有る時）は欠場にする（毎晩の処理と同じ考え方）。"""
+    if ex is None or not ex.has_exhibition:
+        return
+    eb = {b["boat"]: b for b in ex.boats}
+    for r in pg.racers:
+        b = eb.get(r["boat"], {})
+        if b.get("ex_course") is None and b.get("ex_time") is None:
+            r["absent"] = True
+
+
+def ready(pg, ex) -> str | None:
+    """予想してよいか。だめな時は理由。"""
+    if ex is None or not ex.has_exhibition:
+        return "展示まだ"
+    if pg.stadium not in NO_ORIGINAL and not ex.original_items:
+        return "オリジナル展示まだ"
+    if sum(not r.get("absent") for r in pg.racers) < 3:
+        return "出走3艇未満"
+    return None
+
+
+def check_sets(d) -> list[dict]:
+    """with_odds 済みの120通りから、6点・10点で条件に合うもの。"""
+    dd = d[d.odds.notna() & (d.odds > 0)]
+    out = []
+    for n in POINTS:
+        s = next(x for x in RC.make_sets(dd, "count", n) if x.key == "ai")
+        if len(s.rows) == n and s.total_p >= COND_P and s.syn_odds >= COND_SYN:
+            out.append({"points": n, "p": float(s.total_p), "syn": float(s.syn_odds),
+                        "combos": sorted(s.rows.combo.tolist())})
+    return out
+
+
+def message(pg, ex, closed: dt.datetime | None, hits: list[dict], odds_at: dt.datetime) -> str:
+    name = STADIUMS.get(pg.stadium, (str(pg.stadium),))[0]
+    lines = [f"【条件に合うレース】{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")]
+    for h in hits:
+        lines.append(f"■ AIのおすすめ {h['points']}点：的中確率 {100 * h['p']:.0f}% ・合成オッズ {h['syn']:.2f}倍")
+        lines.append("  " + " ".join(h["combos"]))
+    lines.append(f"展示：あり／オリジナル展示：{ex.original_status}")
+    lines.append(f"オッズは {odds_at:%H:%M} 時点。締切までに動きます。")
+    lines.append("過去の実際の的中率は約50〜55%（AIの見込みより低め）。")
+    lines.append(APP_URL)
+    return "\n".join(lines)
+
+
+def send_line(text: str) -> bool:
+    token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
+    if not token or not to:
+        print("（LINE の設定が無いので送らずに表示）\n" + text)
+        return False
+    r = requests.post(LINE_PUSH, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                      json={"to": to, "messages": [{"type": "text", "text": text[:4900]}]}, timeout=20)
+    if r.status_code >= 400:
+        log.error("LINE に送れませんでした：%s %s", r.status_code, r.text[:200])
+        return False
+    return True
+
+
+def state_path(date: str) -> str:
+    return os.path.join(STATE_DIR, date[:4], date.replace("-", "") + ".json")
+
+
+def load_state(date: str) -> dict:
+    p = state_path(date)
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"sent": {}, "warned": False}
+
+
+def save_state(date: str, st: dict) -> None:
+    p = state_path(date)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    json.dump(st, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
+    now = now or dt.datetime.now(JST)
+    date = now.date().isoformat()
+    prog = N.open_api_json("programs", date)
+    if not prog:
+        log.warning("%s の出走表がまだありません", date)
+        return {"date": date, "checked": 0, "sent": 0}
+    programs = [pg for pg, _ in N.records_from_open(prog, None)]
+    st = load_state(date)
+    todo = [pg for pg in candidates(programs, date, now) if f"{pg.stadium}-{pg.race_number}" not in st["sent"]]
+    log.info("%s：締切まで%d分以内で、まだ知らせていないレース %d", now.strftime("%H:%M"), WINDOW_MIN, len(todo))
+    assets, sent, checked, changed = None, 0, 0, False
+    for pg in todo:
+        key = f"{pg.stadium}-{pg.race_number}"
+        try:
+            ex = fetch.fetch_exhibition(date, pg.stadium, pg.race_number)
+            mark_absent(pg, ex)
+            why = ready(pg, ex)
+            if why:
+                log.info("%s：%s", key, why)
+                continue
+            odds, t = fetch.fetch_odds(date, pg.stadium, pg.race_number)
+        except FileNotFoundError:
+            log.info("%s：ページが無い", key)
+            continue
+        except (fetch.FetchStopped, requests.RequestException) as e:
+            log.error("boaters から読めませんでした（%s）。今回はここで止めます", e)
+            if not st.get("warned") and not dry_run:
+                send_line(f"【お知らせ】boaters から展示・オッズが読めませんでした（{now:%H:%M}）。今日の条件の通知が止まっているかもしれません。")
+                st["warned"], changed = True, True
+            break
+        if len(odds) < 3:
+            log.info("%s：オッズまだ", key)
+            continue
+        checked += 1
+        assets = assets or P.load_assets()
+        pr = P.predict(assets, pg, ex, P.default_entry(pg, ex))
+        hits = check_sets(RC.with_odds(pr.combos, odds))
+        log.info("%s：%s", key, "条件に合う" if hits else "条件に合わない")
+        if not hits:
+            continue
+        text = message(pg, ex, _closed(pg, date), hits, dt.datetime.fromtimestamp(t, JST))
+        ok = send_line(text) if not dry_run else (print(text) or False)
+        if ok or dry_run:
+            sent += 1
+        if not dry_run:
+            st["sent"][key] = {"at": now.isoformat(timespec="minutes"), "hits": hits, "line": ok}
+            changed = True
+    if changed:
+        save_state(date, st)
+    return {"date": date, "checked": checked, "sent": sent}
+
+
+def main(argv=None):
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["run"])
+    ap.add_argument("--dry-run", action="store_true", help="LINE に送らず、記録もしない")
+    ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
+    a = ap.parse_args(argv)
+    now = dt.datetime.fromisoformat(a.now).replace(tzinfo=JST) if a.now else None
+    print(run(now, dry_run=a.dry_run))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
