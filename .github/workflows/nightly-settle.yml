@@ -26,4 +26,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python -m boatrace_ai.nightly settle
       - name: commit
-        run: bash scripts/commit_data.sh "chore: nightly settle" data/nightly models/history_snapshot.pkl models/stadium_ex_daily.json models/stadium_ex_mean.json
+        run: |
+          bash scripts/commit_data.sh "chore: nightly settle" data/nightly models/history_snapshot.pkl models/stadium_ex_daily.json models/stadium_ex_mean.json

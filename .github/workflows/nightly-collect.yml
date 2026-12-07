@@ -48,4 +48,5 @@ jobs:
           PY
       - name: commit
         if: always() && github.event.inputs.no_commit != 'true'
-        run: bash scripts/commit_data.sh "chore: nightly collect" data/nightly
+        run: |
+          bash scripts/commit_data.sh "chore: nightly collect" data/nightly

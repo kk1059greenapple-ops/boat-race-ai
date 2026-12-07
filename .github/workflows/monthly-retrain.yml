@@ -28,4 +28,5 @@ jobs:
       - name: retrain
         run: python scripts/monthly_retrain.py
       - name: commit
-        run: bash scripts/commit_data.sh "chore: monthly retrain" models config/settings.json reports/monthly
+        run: |
+          bash scripts/commit_data.sh "chore: monthly retrain" models config/settings.json reports/monthly
