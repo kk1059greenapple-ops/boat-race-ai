@@ -27,9 +27,20 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
 | GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
 | Mac（launchd） | 30分ごとに起動。Mac が起きていればいつでも | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
 
-- `nightly` は、Open API の結果の最終版と turnmark のオッズがそろうまで待ちます（3日たったら、そろっていなくても進めます）。
-- Mac がスリープしている間は動きません。Mac が起きていれば、取っていない日の分を古い順に取ります（その日のレースは 23:00 以降）。
+- `nightly` は、Open API の結果の最終版・turnmark のオッズ・Mac が送ったオリジナル展示がそろうまで待ちます（3日たったら、そろっていなくても進めます。オリジナル展示が無い日は反映しないで予想します）。
+- Mac がスリープしている間は動きません。Mac が起きていれば、新しい日の分を先に取り、その後で過去1年分を取ります（その日のレースは 23:00 以降。1日取るごとに順番を見直す）。
 - Mac の係の設定：`bash scripts/setup_mac_collector.sh`（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。
+
+## オリジナル展示の反映（フェーズ8・途中経過版）
+
+- AIの120通りの確率を、オリジナル展示（1周・半周・回り足・直線）で少し直します（`boatrace_ai/original_adjust.py`、係数は `models/original_adjust.json`）。オッズは使いません。
+- 係数の決め直し（Mac で。1年分そろった時など）：
+
+```bash
+BOATRACE_NIGHTLY_DIR="$HOME/Library/Application Support/boat-race-ai-collector/repo/data/nightly" .venv/bin/python scripts/fit_original_adjust.py --save
+```
+
+- 結果：`reports/phase8_original_prelim.md`（分析）、`reports/phase8_original_adjust.md`（反映と前後の比較）
 
 手元で動かす時：
 
