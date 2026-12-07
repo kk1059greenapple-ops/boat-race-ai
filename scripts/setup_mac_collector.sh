@@ -2,6 +2,7 @@
 # Mac で「オリジナル展示を自動で取る係」を設定する（boatrace_ai/original.py）。
 # - 作業用のフォルダとは別に、~/Library/Application Support/boat-race-ai-collector にリポジトリを用意して動かす
 # - 30分ごとに起動し、まだ取っていない日があれば取って GitHub に送る（その日のレースは 23:00 以降）
+# - 取得している間だけ、Mac が自動でスリープしないようにする（caffeinate -i。ふたを閉じた時はスリープする）
 # - ログ：~/Library/Logs/boat-race-ai/original.log
 # 止める時：bash scripts/setup_mac_collector.sh uninstall
 set -euo pipefail
@@ -43,6 +44,8 @@ cat > "$PLIST" <<EOF
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
     <string>$APP/venv/bin/python</string>
     <string>-m</string>
     <string>boatrace_ai.original</string>
