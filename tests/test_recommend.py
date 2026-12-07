@@ -43,3 +43,12 @@ def test_mark_and_brake():
     assert RC.recommend_mark(ai) == "honmei"
     assert RC.brake("chuana", 0.70) and not RC.brake("chuana", 0.60) and not RC.brake("honmei", 0.9)
     assert RC.popular_favorite(odds) == 1
+
+
+def test_chuana_fills_to_count_from_30x_and_up():
+    d, _ = _d()
+    chu = RC.make_sets(d, "count", 3)[2]
+    # 40〜99倍は 2-1-3・3-1-2 の2つ → 30倍以上の残り（4-5-6 の900倍）を足して3点。12倍・5倍・3倍は入れない
+    assert sorted(chu.rows.combo) == ["2-1-3", "3-1-2", "4-5-6"]
+    hon = RC.make_sets(d, "count", 5)[1]
+    assert len(hon.rows) == 3                                   # 本命は今のまま（足りなければ出せる分だけ）

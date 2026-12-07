@@ -66,3 +66,12 @@ def test_boat_probs_win_and_top3():
     C5 = C[(C.b1 != 6) & (C.b2 != 6) & (C.b3 != 6)].copy()
     C5["p"] = 1 / len(C5)
     assert 6 not in set(RC.boat_probs(C5).boat)    # 欠場の艇は出さない
+
+
+def test_default_entry_with_absent_boat_packs_courses():
+    from types import SimpleNamespace
+    from boatrace_ai import predict as P
+    pg = SimpleNamespace(racers=[{"boat": b, "absent": b == 4} for b in range(1, 7)])
+    assert P.default_entry(pg, None) == {1: 1, 2: 2, 3: 3, 5: 4, 6: 5}
+    ex = SimpleNamespace(boats=[{"boat": b, "ex_course": c} for b, c in [(1, 1), (2, 3), (3, 2), (5, 4), (6, 5)]])
+    assert P.default_entry(pg, ex) == {1: 1, 2: 3, 3: 2, 5: 4, 6: 5}

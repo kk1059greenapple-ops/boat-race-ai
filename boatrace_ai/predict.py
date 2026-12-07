@@ -48,8 +48,8 @@ def default_entry(program, exhibition) -> dict[int, int]:
     boats = [r["boat"] for r in program.racers if not r.get("absent")]
     ex = {b["boat"]: b.get("ex_course") for b in (exhibition.boats if exhibition else [])}
     entry = {b: ex.get(b) or b for b in boats}
-    if sorted(entry.values()) != sorted(range(1, len(boats) + 1)) and sorted(entry.values()) != sorted(boats):
-        entry = {b: b for b in boats}
+    if sorted(entry.values()) != list(range(1, len(boats) + 1)):
+        entry = {b: i + 1 for i, b in enumerate(boats)}   # 枠なり（欠場がいれば内から詰める）
     return entry
 
 

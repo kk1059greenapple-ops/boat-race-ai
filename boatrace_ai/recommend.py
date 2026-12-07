@@ -15,6 +15,7 @@ SETS = [("ai", "AIのおすすめ", 0, np.inf), ("honmei", "本命モード", 0,
         ("manshu", "万舟モード", 100, np.inf)]
 LINES = [2, 3, 5, 10]
 COUNTS = [6, 10, 15, 20, 30, 40]
+CHUANA_FILL_MIN = 30  # 点数で出す時、中穴（40〜99倍）の目が足りなければ、30倍以上の残りの目から確率の高い順に足す（2026-12-08 持ち主の指示）
 SMALL_PROB = 0.01   # これより小さい確率の目は、適正オッズを「目安」と表示
 
 
@@ -54,7 +55,11 @@ def make_sets(d: pd.DataFrame, mode: str, value: float, member_odds: dict | None
         else:
             cand = d[(sel >= lo) & (sel < hi)]
         if mode == "count":
-            out.append(_finish(key, name, cand.head(int(value))))
+            rows = cand.head(int(value))
+            if key == "chuana" and len(rows) < int(value):
+                extra = d[(sel >= CHUANA_FILL_MIN) & ~d.index.isin(rows.index)]
+                rows = pd.concat([rows, extra.head(int(value) - len(rows))]).sort_values("p", ascending=False)
+            out.append(_finish(key, name, rows))
             continue
         # ライン：確率の高い順に足し、次を足すと合成オッズがラインを下回る所で止める
         inv, chosen = 0.0, []

@@ -126,6 +126,11 @@ n_boats = len([r for r in rd.program.racers if not r.get("absent")]) if rd.progr
 boats = [r["boat"] for r in rd.program.racers if not r.get("absent")] if rd.program else list(range(1, 7))
 
 
+def waku(bs) -> dict:
+    """枠なり。欠場がいる時は内から詰める（5艇なら1〜5コース）。"""
+    return {b: i + 1 for i, b in enumerate(bs)}
+
+
 def ckey(b):
     return f"course_{key}_{b}"
 
@@ -136,7 +141,7 @@ def set_entry(entry: dict):
 
 
 def current_entry() -> dict:
-    return {b: st.session_state.get(ckey(b), b) for b in boats}
+    return {b: st.session_state.get(ckey(b), c) for b, c in waku(boats).items()}
 
 
 def guarded(fn):
@@ -164,7 +169,11 @@ def on_search():
             st.session_state.msg = ("error", "この日・この場・このレースの開催が見つかりませんでした。")
             return
         apply_exhibition_entry(r)
-        entry = {b: st.session_state.get(ckey(b), b) for b in [x["boat"] for x in r.program.racers if not x.get("absent")]}
+        bs = [x["boat"] for x in r.program.racers if not x.get("absent")]
+        entry = {b: st.session_state.get(ckey(b), c) for b, c in waku(bs).items()}
+        if sorted(entry.values()) != list(range(1, len(entry) + 1)) and key not in st.session_state.edited:
+            entry = P.default_entry(r.program, r.exhibition)   # 欠場が分かって艇数が変わった時など
+            set_entry(entry)
         if sorted(entry.values()) != list(range(1, len(entry) + 1)):
             st.session_state.msg = ("error", "進入コースが重なっています。1艇ずつ違うコースにしてください。")
             return
@@ -205,7 +214,7 @@ def on_unconfirm():
 
 
 def on_reset_entry():
-    set_entry({b: b for b in boats})
+    set_entry(waku(boats))
     st.session_state.edited.add(key)
 
 
@@ -220,8 +229,8 @@ with st.expander("進入コース（初期値は展示の進入）", expanded=Fa
     for i, b in enumerate(boats):
         if i % 2 == 0:
             cols = st.columns(2)
-        if ckey(b) not in st.session_state:
-            st.session_state[ckey(b)] = b
+        if st.session_state.get(ckey(b)) not in range(1, n_boats + 1):
+            st.session_state[ckey(b)] = waku(boats)[b]
         cols[i % 2].selectbox(f"{b}号艇 {names.get(b, '')}", list(range(1, n_boats + 1)), key=ckey(b),
                               format_func=lambda c: f"{c}コース", on_change=on_course_change)
     st.button("枠なりに戻す", on_click=on_reset_entry, width="stretch")
@@ -317,7 +326,16 @@ if res:
 
     # 4-3. 何点まで出すか
     st.markdown("#### 買い目")
-    mode = st.radio("何点まで出すか", ["合成オッズのライン", "点数"], horizontal=True, key=f"mode_{key}")
+    has_odds = bool(latest)
+    if not has_odds:
+        st.markdown("<div class='warn'>オッズがまだ出ていません（発売前など）。AIのおすすめを「点数」で出しています（実際のオッズ・合成オッズは空欄）。"
+                    "合成オッズのラインと、オッズで分ける本命・中穴・万舟モードは、オッズが出てから「オッズを更新」か「買い目を検索」を押してください。</div>",
+                    unsafe_allow_html=True)
+    if has_odds:
+        mode = st.radio("何点まで出すか", ["合成オッズのライン", "点数"], horizontal=True, key=f"mode_{key}")
+    else:   # オッズが無いとラインは計算できないので、点数で出す
+        mode = st.radio("何点まで出すか", ["合成オッズのライン", "点数"], index=1, horizontal=True, disabled=True,
+                        key=f"mode_noodds_{key}")
     if mode == "点数":
         n = st.selectbox("点数", RC.COUNTS, index=1, format_func=lambda x: f"{x}点", key=f"count_{key}")
         sets = RC.make_sets(d, "count", n, member_odds=calc_odds)
@@ -332,6 +350,7 @@ if res:
         sets = RC.make_sets(d, "line", line, member_odds=calc_odds)
     st.markdown("<div class='small'>確率…AIの当たる確率（答え合わせで補正済み）。適正…適正オッズ＝1 ÷ 確率（損も得もしない境目）。実際…実際のオッズ。"
                 "合成オッズ…買い目全体を1つの賭けと見た時のオッズ（1 ÷ Σ 1/各目のオッズ）。"
+                "中穴モードを点数で出す時、40〜99倍の目が足りなければ、30倍以上の残りの目から確率の高い順に足してその点数にします。"
                 "</div>", unsafe_allow_html=True)
 
     # 4-4. おすすめマークとブレーキ
@@ -341,6 +360,8 @@ if res:
                     unsafe_allow_html=True)
 
     def set_html(s: RC.BetSet) -> str:
+        if not has_odds and (s.skipped or s.key != "ai"):
+            return "<div class='card'>オッズがまだ無いので出せません</div>"
         if s.skipped:
             return "<div class='card'>見送り（1点目だけで合成オッズがラインを下回ります）</div>"
         if s.rows.empty:
