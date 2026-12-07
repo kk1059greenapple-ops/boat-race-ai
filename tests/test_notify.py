@@ -35,6 +35,19 @@ def test_ready_needs_exhibition_and_original():
     assert NT.ready(_pg(1, 1, None), _ex(boats, items=())) == "オリジナル展示まだ"
     assert NT.ready(_pg(3, 1, None), _ex(boats, items=())) is None   # 江戸川は展示だけでよい
     assert NT.ready(_pg(1, 1, None), _ex(boats)) is None
+    # 最後の見回りでは、展示・オリジナル展示が無くても予想する（出走3艇未満はだめ）
+    assert NT.ready(_pg(1, 1, None), None, last=True) is None
+    assert NT.ready(_pg(1, 1, None), _ex(boats, items=()), last=True) is None
+    few = _pg(1, 1, None, [{"boat": b, "absent": b > 2} for b in range(1, 7)])
+    assert NT.ready(few, None, last=True) == "出走3艇未満"
+
+
+def test_ex_note():
+    boats = [{"boat": b, "ex_time": 6.8, "ex_course": b} for b in range(1, 7)]
+    assert NT.ex_note(_pg(1, 1, None), None) == "展示：なし（無いまま予想）／オリジナル展示：なし（無いまま予想）"
+    assert NT.ex_note(_pg(1, 1, None), _ex(boats, items=())) == "展示：あり／オリジナル展示：なし（無いまま予想）"
+    assert NT.ex_note(_pg(3, 1, None), _ex(boats, items=())) == "展示：あり／オリジナル展示：もともと無い場"
+    assert NT.ex_note(_pg(1, 1, None), _ex(boats)) == "展示：あり／オリジナル展示：4項目そろい"
 
 
 def test_mark_absent():
@@ -74,7 +87,9 @@ def test_manshu_message_is_place_and_race_only():
     assert t.splitlines()[0] == "【万舟特化 27%】びわこ 9R（締切 15:05）"
     assert t.splitlines()[1] == "万舟の条件A・Bにも当てはまります"
     assert "-" not in t.splitlines()[0]          # 買い目は載せない
-    assert NT.manshu_message(pg, None, 0.21, []).splitlines()[1].startswith("http")
+    boats = [{"boat": b, "ex_time": 6.8, "ex_course": b} for b in range(1, 7)]
+    assert NT.manshu_message(pg, None, 0.21, [], _ex(boats)).splitlines()[1].startswith("http")   # 展示ありなら書かない
+    assert NT.manshu_message(pg, None, 0.21, [], None).splitlines()[1].startswith("展示：なし")
 
 
 def test_manshu_hit():

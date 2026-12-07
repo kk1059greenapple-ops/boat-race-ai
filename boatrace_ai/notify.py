@@ -4,6 +4,8 @@
 - 締切まで MIN_LEFT〜WINDOW 分のレースだけを見る（出走表は GitHub 上の Boatrace Open API）。
 - 展示（展示タイム）が出ていて、オリジナル展示も出ている（江戸川はもともと無いので展示だけでよい）レースを、
   boaters から展示とその時のオッズを読んで（1レース2ページ・2秒以上あけて）予想する。
+- 展示やオリジナル展示が出ないレースもあるので、締切前の最後の見回り（締切まで LAST_LOOK 分以内）でもまだ無ければ、
+  無いまま予想する（2026-12-08 持ち主の指示）。通知には「展示：なし」などと書く。
 - 知らせたレースは data/notify/ に記録し、同じレースは2回知らせない。
 - LINE は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
   無い時は送らずに画面（ログ）に出すだけ。
@@ -34,6 +36,8 @@ STATE_DIR = os.environ.get("BOATRACE_NOTIFY_DIR", os.path.join(ROOT, "data", "no
 JST = dt.timezone(dt.timedelta(hours=9))
 WINDOW_MIN = 40        # 締切まで40分以内のレースを見る（20分ごとに動くので、1レースを2回ほど見られる）
 MIN_LEFT = 3           # 締切まで3分を切ったレースは見ない
+INTERVAL = 20          # 見回りの間隔（分）
+LAST_LOOK = INTERVAL + MIN_LEFT   # 締切までこれ以内なら、次の見回りでは間に合わない＝最後の見回り
 COND_P = 0.60
 COND_SYN = 1.5
 POINTS = (6, 10)
@@ -84,15 +88,28 @@ def mark_absent(pg, ex) -> None:
             r["absent"] = True
 
 
-def ready(pg, ex) -> str | None:
-    """予想してよいか。だめな時は理由。"""
+def ready(pg, ex, last: bool = False) -> str | None:
+    """予想してよいか。だめな時は理由。最後の見回り（last）なら、展示・オリジナル展示が無くても予想する。"""
+    if sum(not r.get("absent") for r in pg.racers) < 3:
+        return "出走3艇未満"
+    if last:
+        return None
     if ex is None or not ex.has_exhibition:
         return "展示まだ"
     if pg.stadium not in NO_ORIGINAL and not ex.original_items:
         return "オリジナル展示まだ"
-    if sum(not r.get("absent") for r in pg.racers) < 3:
-        return "出走3艇未満"
     return None
+
+
+def ex_note(pg, ex) -> str:
+    has_ex = ex is not None and ex.has_exhibition
+    if pg.stadium in NO_ORIGINAL:
+        orig = "もともと無い場"
+    elif ex is not None and ex.original_items:
+        orig = ex.original_status or "あり"
+    else:
+        orig = "なし（無いまま予想）"
+    return f"展示：{'あり' if has_ex else 'なし（無いまま予想）'}／オリジナル展示：{orig}"
 
 
 def check_sets(d) -> list[dict]:
@@ -113,7 +130,7 @@ def message(pg, ex, closed: dt.datetime | None, hits: list[dict], odds_at: dt.da
     for h in hits:
         lines.append(f"■ AIのおすすめ {h['points']}点：的中確率 {100 * h['p']:.0f}% ・合成オッズ {h['syn']:.2f}倍")
         lines.append("  " + " ".join(h["combos"]))
-    lines.append(f"展示：あり／オリジナル展示：{ex.original_status}")
+    lines.append(ex_note(pg, ex))
     lines.append(f"オッズは {odds_at:%H:%M} 時点。締切までに動きます。")
     lines.append("過去の実際の的中率は約50〜55%（AIの見込みより低め）。")
     lines.append(APP_URL)
@@ -142,12 +159,15 @@ def manshu_hit(mo: float | None, conds: list[str]) -> bool:
     return bool(conds) or (mo is not None and mo >= MANSHU_MIN)
 
 
-def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str]) -> str:
+def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str], ex=None) -> str:
     name = STADIUMS.get(pg.stadium, (str(pg.stadium),))[0]
     head = f"【万舟特化 {100 * mo:.0f}%】" if mo is not None else "【万舟】"
     lines = [head + f"{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")]
     if conds:
         lines.append(f"万舟の条件{'・'.join(conds)}にも当てはまります")
+    note = ex_note(pg, ex)
+    if "なし" in note:
+        lines.append(note)
     return "\n".join(lines + [APP_URL])
 
 
@@ -199,7 +219,8 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         try:
             ex = fetch.fetch_exhibition(date, pg.stadium, pg.race_number)
             mark_absent(pg, ex)
-            why = ready(pg, ex)
+            closed = _closed(pg, date)
+            why = ready(pg, ex, last=(closed - now).total_seconds() / 60 <= LAST_LOOK)
             if why:
                 log.info("%s：%s", key, why)
                 continue
@@ -224,7 +245,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
             mo, conds = manshu_conditions(pg, ex, pr, d)
             log.info("%s：万舟特化 %s・条件 %s", key, "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
             if manshu_hit(mo, conds):
-                text = manshu_message(pg, _closed(pg, date), mo, conds)
+                text = manshu_message(pg, closed, mo, conds, ex)
                 ok = send_line(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
                     sent += 1
@@ -237,7 +258,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         log.info("%s：%s", key, "条件に合う" if hits else "条件に合わない")
         if not hits:
             continue
-        text = message(pg, ex, _closed(pg, date), hits, dt.datetime.fromtimestamp(t, JST))
+        text = message(pg, ex, closed, hits, dt.datetime.fromtimestamp(t, JST))
         ok = send_line(text) if not dry_run else (print(text) or False)
         if ok or dry_run:
             sent += 1
