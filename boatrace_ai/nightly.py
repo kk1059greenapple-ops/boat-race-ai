@@ -413,7 +413,10 @@ def main(argv=None):
         # 一時的なエラーで取れなかったレースは、その場でもう一度だけ取り直す
         if not raw.get("stopped") and any(v.get("status") not in ("ok", "no_program") for v in raw["races"].values()):
             collect(date, a.limit)
-        predict_day(date, assets)
+        if _history_ok(assets, date):
+            predict_day(date, assets)
+        else:
+            log.warning("%s の結果はすでに過去成績に入っているため、予想はかけません（データだけ保存）", date)
     else:
         predict_day(date)
 

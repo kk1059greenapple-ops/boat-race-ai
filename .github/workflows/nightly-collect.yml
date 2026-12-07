@@ -11,6 +11,10 @@ on:
       limit:
         description: "取るレース数の上限（試し用。空なら全部）"
         required: false
+      no_commit:
+        description: "試し：取ったデータを保存（コミット）しない"
+        type: boolean
+        default: false
 concurrency:
   group: data-updates
   cancel-in-progress: false
@@ -33,6 +37,15 @@ jobs:
           if [ -n "${{ github.event.inputs.date }}" ]; then ARGS="$ARGS --date ${{ github.event.inputs.date }}"; fi
           if [ -n "${{ github.event.inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ github.event.inputs.limit }}"; fi
           python -m boatrace_ai.nightly collect $ARGS
-      - name: commit
+      - name: show
         if: always()
+        run: |
+          python - <<'PY'
+          import glob, gzip, json, collections
+          for f in sorted(glob.glob("data/nightly/*/*/raw.json.gz"))[-3:]:
+              r = json.load(gzip.open(f, "rt"))
+              print(f, dict(collections.Counter(v.get("status") for v in r["races"].values())), "stopped:", r.get("stopped"))
+          PY
+      - name: commit
+        if: always() && github.event.inputs.no_commit != 'true'
         run: bash scripts/commit_data.sh "chore: nightly collect" data/nightly
