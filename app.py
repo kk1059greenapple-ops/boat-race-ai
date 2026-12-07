@@ -66,18 +66,18 @@ def manshu_odds_model():
 
 
 def manshu_with_odds(pred, odds: dict):
-    """万舟確率特化（オッズ込み）と、当てはまった条件（A・B）。オッズが無い・モデルが無い時は (None, [])。"""
+    """万舟確率特化（オッズ込み）、当てはまった条件（A・B）、材料。オッズが無い・モデルが無い時は (None, [], None)。"""
     if not odds:
-        return None, []
+        return None, [], None
     c = pred.combos
     w = (rd.exhibition.weather if rd.exhibition else {}) or {}
     f = MO.race_features(c.b1.values, c.p.values, c.combo.map(odds).astype(float).values, pred.manshu, stadium, race_no,
                          rd.program.grade if rd.program else None, w.get("pv_wind"), w.get("pv_wave"))
     mo = MO.predict(manshu_odds_model(), f)
     if mo is None:
-        return None, []
+        return None, [], None
     f["mo"] = mo
-    return mo, MO.matched_conditions(f)
+    return mo, MO.matched_conditions(f), f
 
 
 @st.cache_resource
@@ -272,13 +272,18 @@ if res:
   <div class='big'>{pct(pred.manshu)}<span class='badge' style='background:{color};color:white'>{pred.manshu_tier}</span></div>
 </div>
 """, unsafe_allow_html=True)
-    mo, conds = manshu_with_odds(pred, latest)
+    mo, conds, mf = manshu_with_odds(pred, latest)
     if mo is not None and conds:
         # 条件A・Bに当てはまる時は、過去にその条件のレースで実際に万舟が出た割合を出す（2026-12-07 持ち主の指示）
         top = max(conds, key=lambda k: MO.CONDITION_STATS[k]["manshu_rate"])
-        lines = "".join(f"<div class='small'>🎯 <b>条件{k}に当てはまります</b>（{MO.CONDITION_TEXT[k]}）："
-                        f"過去にこの条件のレースで万舟が出た割合 {pct(MO.CONDITION_STATS[k]['manshu_rate'])}"
-                        f"（2026年・{MO.CONDITION_STATS[k]['races']}レース）</div>" for k in conds)
+        lines = "".join(
+            f"<div style='margin-top:6px'>🎯 <b>条件{k}に当てはまります</b></div>"
+            f"<div class='small'>条件{k}は、次の3つが全部そろったレースです。</div>"
+            "<ul class='small' style='margin:2px 0 2px 1.2em; padding:0'>"
+            + "".join(f"<li>✅ {html.escape(t)}</li>" for t in MO.describe_condition(k, mf))
+            + "</ul>"
+            f"<div class='small'>過去にこの条件のレースで万舟が出た割合 {pct(MO.CONDITION_STATS[k]['manshu_rate'])}"
+            f"（2026年・{MO.CONDITION_STATS[k]['races']}レース）</div>" for k in conds)
         st.markdown(f"""
 <div class='card'>
   <div class='label'>万舟確率（特化・オッズ込み） <span class='small'>…条件{top}に当てはまったレースの、過去の実際の万舟率。

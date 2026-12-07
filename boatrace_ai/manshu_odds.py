@@ -59,6 +59,7 @@ def race_features(b1, p, odds, ai_manshu, stadium, race_number, grade, pv_wind, 
         "ai_p_on_100x": float(p[ok & (o >= 100)].sum()), "ai_p_on_50x": float(p[ok & (o >= 50)].sum()),
         "ai_mkt_kl": float((p[ok] * np.log(np.clip(p[ok], 1e-9, 1) / q[ok])).sum()),
         "ai_top_odds": float(o[top]) if ok[top] else np.nan, "ai_fav_is_pop": int(ai_fav == mk_fav),
+        "ai_fav_boat": int(ai_fav), "mkt_fav_boat": int(mk_fav),   # 表示用（モデルの材料には入れていない）
         "stadium": int(stadium), "race_number": int(race_number), "grade": float(grade) if grade is not None else np.nan,
         "pv_wind": float(pv_wind) if pv_wind is not None else np.nan,
         "pv_wave": float(pv_wave) if pv_wave is not None else np.nan, "n_boats": int(len(boats)),
@@ -81,6 +82,29 @@ CONDITION_TEXT = {"A": "特化25%以上・1号艇の人気上の1着率40%未満
                   "B": "特化20%以上・AIの本命と人気の本命が違う・AIが100倍以上の目を人気ほど来ると見ていない"}
 # 2026年1月1日〜12月6日の全レース（約5万2千、確定オッズ）で、その条件に当てはまったレースの実際の万舟率（3連単1万円以上）
 CONDITION_STATS = {"A": {"races": 288, "manshu_rate": 0.378}, "B": {"races": 340, "manshu_rate": 0.312}}
+
+
+GRADE_LABEL = {1: "SG", 2: "G1", 3: "G2", 4: "G3", 5: "一般戦"}
+
+
+def _p(x) -> str:
+    return f"{100 * float(x):.1f}%"
+
+
+def describe_condition(name: str, f: dict) -> list[str]:
+    """条件の中身を1項目ずつ、このレースの値を付けて（画面用）。"""
+    if name == "A":
+        g = f.get("grade")
+        g = GRADE_LABEL.get(int(g), "不明") if g is not None and g == g else "不明"
+        return [f"万舟確率特化が25%以上（このレース {_p(f['mo'])}）",
+                f"1号艇の人気上の1着率が40%未満（オッズから計算。このレース {_p(f['mkt_win1'])}）",
+                f"G3以上のグレードレース（このレース {g}）"]
+    if name == "B":
+        return [f"万舟確率特化が20%以上（このレース {_p(f['mo'])}）",
+                f"AIの1着本命と人気の1着本命が違う（AI {f.get('ai_fav_boat', '?')}号艇・人気 {f.get('mkt_fav_boat', '?')}号艇）",
+                f"100倍以上の目が来る確率を、AIは人気（オッズ）ほど高く見ていない"
+                f"（AI {_p(f['ai_p_on_100x'])}・人気 {_p(f['mkt_manshu'])}）"]
+    return []
 
 
 def cond_ok(name: str, feats: dict | None) -> bool:

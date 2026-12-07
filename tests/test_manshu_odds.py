@@ -36,3 +36,12 @@ def test_matched_conditions():
     assert MO.matched_conditions(dict(f, mo=0.22, ai_fav_is_pop=1)) == []
     assert MO.matched_conditions(None) == [] and MO.matched_conditions(dict(f, mo=None)) == []
     assert set(MO.CONDITION_STATS) == set(MO.CONDITIONS) == set(MO.CONDITION_TEXT)
+
+
+def test_describe_condition_shows_race_values():
+    f = dict(mo=0.30, mkt_win1=0.32, grade=2.0, ai_fav_is_pop=0, ai_fav_boat=3, mkt_fav_boat=1, ai_p_on_100x=0.05, mkt_manshu=0.10)
+    a = MO.describe_condition("A", f)
+    assert len(a) == 3 and "30.0%" in a[0] and "32.0%" in a[1] and "G1" in a[2]
+    b = MO.describe_condition("B", f)
+    assert len(b) == 3 and "AI 3号艇・人気 1号艇" in b[1] and "AI 5.0%・人気 10.0%" in b[2]
+    assert "不明" in MO.describe_condition("A", dict(f, grade=float("nan")))[2]
