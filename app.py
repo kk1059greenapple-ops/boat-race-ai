@@ -289,7 +289,7 @@ if res:
         if s.rows.empty:
             return "<div class='card'>条件に合う目がありません</div>"
         trs = []
-        for _, r in s.rows.iterrows():
+        for _, r in s.rows.sort_values("combo").iterrows():   # 選ぶのは確率の高い順、並べるのは数字順（1-2-3, 1-2-4 …）
             fair = r.fair
             fair_txt = f"{fair:,.1f}倍" + ("<span class='small'>（目安）</span>" if r.p < RC.SMALL_PROB else "")
             good = (not np.isnan(r.odds)) and r.odds > fair

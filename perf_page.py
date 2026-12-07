@@ -104,7 +104,7 @@ def render() -> None:
     h = (f'{TABLE}<tr><th>レース</th><th class="num">合成オッズ</th><th>結果</th><th class="num">払戻</th><th>買い目</th></tr>')
     for _, r in rr.iterrows():
         mark = "◎" if r.hit else ""
-        combos = html.escape(r.combos.replace(",", " "))
+        combos = html.escape(" ".join(sorted(r.combos.split(",")))) if r.combos else ""
         h += (f"<tr><td>{r.race_date:%m/%d}<br>{STADIUMS[int(r.stadium)][0]} {int(r.race_number)}R</td>"
               f"<td class='num'>{r.syn_odds:.2f}倍</td><td>{mark} {html.escape(str(r.result_combo or '中止'))}</td>"
               f"<td class='num'>{_yen(r.payout)}</td>"
