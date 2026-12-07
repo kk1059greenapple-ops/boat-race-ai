@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from boatrace_ai import fetch, predict as P, recommend as RC
+from boatrace_ai.boat_colors import combo_html
 from boatrace_ai.codes import STADIUMS, WIND_DIRECTION
 from boatrace_ai.race_state import RaceState
 from boatrace_ai.storage import FirebaseStore
@@ -294,7 +295,7 @@ if res:
             fair_txt = f"{fair:,.1f}倍" + ("<span class='small'>（目安）</span>" if r.p < RC.SMALL_PROB else "")
             good = (not np.isnan(r.odds)) and r.odds > fair
             o = odds_txt(r.odds) + (" <span class='good'>お得</span>" if good else "")
-            trs.append(f"<tr><td><b>{r.combo}</b></td><td class='num'>{pct(r.p)}</td><td class='num'>{fair_txt}</td><td class='num'>{o}</td></tr>")
+            trs.append(f"<tr><td>{combo_html(r.combo)}</td><td class='num'>{pct(r.p)}</td><td class='num'>{fair_txt}</td><td class='num'>{o}</td></tr>")
         head = (f"<div class='small'>{len(s.rows)}点　合計の当たる確率 <b>{pct(s.total_p)}</b>　合成オッズ <b>{odds_txt(s.syn_odds)}</b>"
                 f"　セットの適正オッズ <b>{odds_txt(s.fair)}</b></div>")
         return head + ("<table class='t'><tr><th>買い目</th><th class='num'>確率</th><th class='num'>適正</th>"

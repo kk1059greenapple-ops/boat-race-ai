@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from boatrace_ai import performance as PF
+from boatrace_ai.boat_colors import combo_html
 from boatrace_ai.codes import STADIUMS
 from boatrace_ai.nightly import MARK_BASES
 
@@ -104,9 +105,10 @@ def render() -> None:
     h = (f'{TABLE}<tr><th>レース</th><th class="num">合成オッズ</th><th>結果</th><th class="num">払戻</th><th>買い目</th></tr>')
     for _, r in rr.iterrows():
         mark = "◎" if r.hit else ""
-        combos = html.escape(" ".join(sorted(r.combos.split(",")))) if r.combos else ""
+        combos = " ".join(combo_html(c) for c in sorted(r.combos.split(","))) if r.combos else ""
+        result = " ".join(combo_html(c) for c in str(r.result_combo).split(",")) if r.result_combo else "中止"
         h += (f"<tr><td>{r.race_date:%m/%d}<br>{STADIUMS[int(r.stadium)][0]} {int(r.race_number)}R</td>"
-              f"<td class='num'>{r.syn_odds:.2f}倍</td><td>{mark} {html.escape(str(r.result_combo or '中止'))}</td>"
+              f"<td class='num'>{r.syn_odds:.2f}倍</td><td style='white-space:nowrap'>{mark} {result}</td>"
               f"<td class='num'>{_yen(r.payout)}</td>"
               f"<td style='white-space:normal; min-width:14rem'><span class='small'>{int(r.n)}点：{combos}</span></td></tr>")
     st.markdown(h + "</table></div>", unsafe_allow_html=True)
