@@ -39,11 +39,13 @@ def test_entry_change_recalculates(race):
 def test_second_depends_on_winner(race):
     a, pg, ex = race
     c = P.predict(a, pg, ex, P.default_entry(pg, ex)).combos
-    # 1着が2号艇の時と3号艇の時で、1号艇が2着に来る条件付き確率が違う
-    def cond(w):
+    # 2着の確率は1着の艇によって変わる（1着を条件にしている）。
+    # 同じ艇（4号艇）が2着に来る条件付き確率を、1着の艇ごとに比べ、全部同じでないこと
+    def cond(w, s=4):
         x = c[c.b1 == w]
-        return x[x.b2 == 1].p.sum() / x.p.sum()
-    assert not np.isclose(cond(2), cond(3), atol=0.01)
+        return x[x.b2 == s].p.sum() / x.p.sum()
+    vals = [cond(w) for w in (1, 2, 3, 5, 6)]
+    assert max(vals) - min(vals) > 0.03
 
 
 def test_no_odds_in_features():
