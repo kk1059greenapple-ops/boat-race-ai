@@ -8,6 +8,7 @@
 - LINE は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
   無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
+- 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import sys
 import requests
 
 from . import fetch
+from . import manshu_odds as MO
 from . import nightly as N
 from . import predict as P
 from . import recommend as RC
@@ -39,6 +41,7 @@ APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
 LINE_PUSH = "https://api.line.me/v2/bot/message/push"
 
 log = logging.getLogger("boatrace_ai.notify")
+_MO_MODEL = None
 
 
 def _closed(pg, date: str) -> dt.datetime | None:
@@ -115,6 +118,30 @@ def message(pg, ex, closed: dt.datetime | None, hits: list[dict], odds_at: dt.da
     return "\n".join(lines)
 
 
+def manshu_conditions(pg, ex, pr, d) -> list[str]:
+    """万舟確率特化（オッズ込み）で、当てはまる条件（"A"・"B"）。モデルが無い・材料が足りない時は []。"""
+    global _MO_MODEL
+    if _MO_MODEL is None:
+        _MO_MODEL = MO.load() or False
+    model = _MO_MODEL
+    if not model:
+        return []
+    w = getattr(ex, "weather", None) or {}
+    f = MO.race_features(d.b1.values, d.p.values, d.odds.astype(float).values, pr.manshu, pg.stadium, pg.race_number,
+                         getattr(pg, "grade", None), w.get("pv_wind"), w.get("pv_wave"))
+    mo = MO.predict(model, f)
+    if mo is None:
+        return []
+    f["mo"] = mo
+    return MO.matched_conditions(f)
+
+
+def manshu_message(pg, closed: dt.datetime | None, conds: list[str]) -> str:
+    name = STADIUMS.get(pg.stadium, (str(pg.stadium),))[0]
+    return (f"【万舟の条件{'・'.join(conds)}】{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")
+            + "\n" + APP_URL)
+
+
 def send_line(text: str) -> bool:
     token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
     if not token or not to:
@@ -134,7 +161,9 @@ def state_path(date: str) -> str:
 
 def load_state(date: str) -> dict:
     p = state_path(date)
-    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"sent": {}, "warned": False}
+    st = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {"sent": {}, "warned": False}
+    st.setdefault("sent_manshu", {})
+    return st
 
 
 def save_state(date: str, st: dict) -> None:
@@ -152,7 +181,8 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         return {"date": date, "checked": 0, "sent": 0}
     programs = [pg for pg, _ in N.records_from_open(prog, None)]
     st = load_state(date)
-    todo = [pg for pg in candidates(programs, date, now) if f"{pg.stadium}-{pg.race_number}" not in st["sent"]]
+    todo = [pg for pg in candidates(programs, date, now)
+            if f"{pg.stadium}-{pg.race_number}" not in st["sent"] or f"{pg.stadium}-{pg.race_number}" not in st["sent_manshu"]]
     log.info("%s：締切まで%d分以内で、まだ知らせていないレース %d", now.strftime("%H:%M"), WINDOW_MIN, len(todo))
     assets, sent, checked, changed = None, 0, 0, False
     for pg in todo:
@@ -180,7 +210,21 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         checked += 1
         assets = assets or P.load_assets()
         pr = P.predict(assets, pg, ex, P.default_entry(pg, ex))
-        hits = check_sets(RC.with_odds(pr.combos, odds))
+        d = RC.with_odds(pr.combos, odds)
+        if key not in st["sent_manshu"]:
+            conds = manshu_conditions(pg, ex, pr, d)
+            log.info("%s：万舟の条件 %s", key, "・".join(conds) or "なし")
+            if conds:
+                text = manshu_message(pg, _closed(pg, date), conds)
+                ok = send_line(text) if not dry_run else (print(text) or False)
+                if ok or dry_run:
+                    sent += 1
+                if not dry_run:
+                    st["sent_manshu"][key] = {"at": now.isoformat(timespec="minutes"), "conds": conds, "line": ok}
+                    changed = True
+        if key in st["sent"]:
+            continue
+        hits = check_sets(d)
         log.info("%s：%s", key, "条件に合う" if hits else "条件に合わない")
         if not hits:
             continue

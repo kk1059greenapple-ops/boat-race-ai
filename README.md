@@ -26,7 +26,7 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
 |---|---|---|
 | GitHub Actions `nightly` | 毎朝 7:30 | 前の日の全レースに予想をかけ（展示の進入・確定オッズ）、6パターンの買い目を記録し、結果で答え合わせ。過去成績のスナップショットを1日進める |
 | GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
-| GitHub Actions `notify` | 20分ごと（7:00〜21:40） | 締切まで40分以内で展示・オリジナル展示が出たレースを予想し、AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら LINE で知らせる。トークンと送り先は Secrets の `LINE_CHANNEL_ACCESS_TOKEN`・`LINE_USER_ID` |
+| GitHub Actions `notify` | 20分ごと（7:00〜21:40） | 締切まで40分以内で展示・オリジナル展示が出たレースを予想し、AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら LINE で知らせる。万舟の条件A・Bに当てはまるレースも、場名と何レース目かだけ別に知らせる。手動で test を選ぶとテストを1通送る。トークンと送り先は Secrets の `LINE_CHANNEL_ACCESS_TOKEN`・`LINE_USER_ID` |
 | Mac（launchd） | 30分ごとに起動。Mac が起きていればいつでも | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
 
 - `nightly` は、Open API の結果の最終版・turnmark のオッズ・Mac が送ったオリジナル展示がそろうまで待ちます（3日たったら、そろっていなくても進めます。オリジナル展示が無い日は反映しないで予想します）。

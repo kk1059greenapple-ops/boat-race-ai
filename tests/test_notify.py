@@ -66,3 +66,10 @@ def test_send_line_without_settings_does_not_send(monkeypatch, capsys):
     monkeypatch.delenv("LINE_USER_ID", raising=False)
     assert NT.send_line("テスト") is False
     assert "テスト" in capsys.readouterr().out
+
+
+def test_manshu_message_is_place_and_race_only():
+    pg = _pg(11, 9, None)
+    t = NT.manshu_message(pg, dt.datetime(2026, 12, 8, 15, 5, tzinfo=JST), ["A", "B"])
+    assert t.splitlines()[0] == "【万舟の条件A・B】びわこ 9R（締切 15:05）"
+    assert "-" not in t.splitlines()[0]          # 買い目は載せない
