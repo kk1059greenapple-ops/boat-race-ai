@@ -10,13 +10,13 @@ jobs:
       - name: probe
         run: |
           UA="boat-race-ai/0.1 (personal non-commercial research; max 1 request per 2 seconds)"
-          D=$(TZ=Asia/Tokyo date +%Y%m%d)
+          D=20261207
           for u in \
-            "https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=1&jcd=24&hd=$D" \
-            "https://www.boatrace.jp/owpc/pc/race/odds3t?rno=1&jcd=24&hd=$D" \
-            "https://boaters-boatrace.com/race/omura/$(TZ=Asia/Tokyo date +%Y-%m-%d)/1R/last-minute?last-minute-content=original-tenji" ; do
-            code=$(curl -s -o body.html -w "%{http_code}" -A "$UA" "$u")
+            "https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=1&jcd=07&hd=$D" \
+            "https://www.boatrace.jp/owpc/pc/race/odds3t?rno=1&jcd=07&hd=$D" \
+            "https://boaters-boatrace.com/race/gamagori/2026-12-07/1R/last-minute?last-minute-content=original-tenji" ; do
+            code=$(curl -sL -o body.html -w "%{http_code} %{url_effective}" -A "$UA" "$u")
             echo "$code $(wc -c < body.html) bytes  $u"
-            grep -o "展示タイム\|オリジナル展示\|originalTenji" body.html | sort | uniq -c | head -3
+            grep -o "<title>[^<]*</title>" body.html | head -1; grep -o "展示タイム\|オリジナル展示\|originalTenji\|tenjiTime\|oddsPoint\|is-p3-0" body.html | sort | uniq -c | head -5
             sleep 3
           done
