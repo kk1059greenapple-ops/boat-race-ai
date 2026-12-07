@@ -36,4 +36,4 @@
 3. **Streamlit Community Cloud への公開**：2026-12-07 に公開した（アプリ名 boat-race-ai、Python 3.11）。
    - 公開したアプリから boaters の展示・オリジナル展示・オッズが取れることを確かめた（三国1R）。
    - 見られる人は「Only specific people」にした（ログアウトした状態で開くとログインを求められる）。
-   - Firebase の Secrets はまだ入れていない（持ち主が App settings → Secrets に貼る。無くても動き、「確定」した展示は画面の中だけで保持する）。
+   - Firebase の Secrets も入れた。公開したアプリで「展示を確定」を押し、Firebase の `v2/` に保存できることを確かめた（2026-12-07 三国1R）。
