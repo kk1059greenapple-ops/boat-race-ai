@@ -19,7 +19,7 @@
 
 boaters は GitHub Actions（クラウドのサーバー）からのアクセスを断る（403）ため、
 クラウドでは GitHub 上の公開データ（Boatrace Open API・turnmark）だけを使い、
-オリジナル展示だけは持ち主の Mac で取ります（Mac が起きていれば時間帯は問わない）。
+オリジナル展示も GitHub Actions（`original`）で、毎晩 23:00〜翌 7:00 に取ります（2026-12-08 から。それまでは持ち主の Mac で取っていました）。パソコンが起動していなくても全部動きます。
 ただし 2026-12-08 に確かめた時は、GitHub Actions から boaters を読めた（200）。`notify` はそれを使っている。また断られるようになったら、`notify` は LINE で一度だけ知らせて止まる。
 
 | どこで | いつ（日本時間） | やること |
@@ -27,11 +27,11 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
 | GitHub Actions `nightly` | 毎朝 7:30 | 前の日の全レースに予想をかけ（展示の進入・確定オッズ）、6パターンの買い目を記録し、結果で答え合わせ。過去成績のスナップショットを1日進める |
 | GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
 | GitHub Actions `notify` | 20分ごと（7:00〜21:40） | 締切まで40分以内で展示・オリジナル展示が出たレースを予想し（締切前の最後の見回りでもまだ出ていなければ、無いまま予想し）、AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら LINE で知らせる。万舟確率特化が20%以上か、万舟の条件A・Bに当てはまるレースも、場名・何レース目か・万舟確率だけを別に知らせる（買い目なし）。手動で test を選ぶとテストを1通送る。トークンと送り先は Secrets の `LINE_CHANNEL_ACCESS_TOKEN`・`LINE_USER_ID` |
-| Mac（launchd） | 30分ごとに起動。Mac が起きていればいつでも | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
+| GitHub Actions `original` | 毎晩 23:00 と 3:00（それぞれ230分で区切り、7:00 で止まる） | まだ取っていない日のオリジナル展示を boaters から取り、1日分ごとに保存（1本ずつ・2秒以上あける） |
 
-- `nightly` は、Open API の結果の最終版・turnmark のオッズ・Mac が送ったオリジナル展示がそろうまで待ちます（3日たったら、そろっていなくても進めます。オリジナル展示が無い日は反映しないで予想します）。
-- Mac がスリープしている間は動きません。Mac が起きていれば、新しい日の分を先に取り、その後で過去1年分を取ります（その日のレースは 23:00 以降。1日取るごとに順番を見直す）。
-- Mac の係の設定：`bash scripts/setup_mac_collector.sh`（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。
+- `nightly` は、Open API の結果の最終版・turnmark のオッズ・オリジナル展示がそろうまで待ちます（3日たったら、そろっていなくても進めます。オリジナル展示が無い日は反映しないで予想します）。
+- `original` は、新しい日の分を先に取り、その後で過去1年分を取ります（その日のレースは 23:00 以降。1日取るごとに順番を見直す）。boaters がまた Actions を断るようになったら、Mac の係に戻せます（下）。
+- Mac の係（今は止めています）：`bash scripts/setup_mac_collector.sh` で動かし直せます（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。Mac と Actions を同時に動かすと boaters への接続が2本になるので、どちらか一方だけにします。
 
 ## オリジナル展示の反映（フェーズ8・途中経過版）
 

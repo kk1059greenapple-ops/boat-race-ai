@@ -31,3 +31,12 @@ def test_write_table_keeps_blanks(tmp_path, monkeypatch):
     import pandas as pd
     d = pd.read_parquet(os.path.join(O.day_dir("2026-12-06"), "original.parquet"))
     assert d.ot_isshu.isna().all() and d.ot_hanshu.notna().all() and (d.original_status == "半周").all()
+
+
+def test_window_is_23_to_7(monkeypatch):
+    monkeypatch.setattr(O, "DEADLINE", None)
+    at = lambda h, m=0: dt.datetime(2026, 12, 8, h, m, tzinfo=O.JST)  # noqa: E731
+    assert O.in_window(at(23)) and O.in_window(at(2)) and O.in_window(at(6, 59))
+    assert not O.in_window(at(7)) and not O.in_window(at(15)) and not O.in_window(at(22, 59))
+    monkeypatch.setattr(O, "DEADLINE", at(2))
+    assert O.in_window(at(1, 59)) and not O.in_window(at(2))      # --minutes の区切り

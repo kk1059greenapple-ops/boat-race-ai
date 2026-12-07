@@ -1,17 +1,18 @@
-"""オリジナル展示を boaters から取って保存する（持ち主の Mac で動かす）。
+"""オリジナル展示を boaters から取って保存する。
 
-boaters は GitHub Actions からのアクセスを断るため、オリジナル展示は Mac で取る。
+2026-12-08 持ち主の指示で、Mac ではなく GitHub Actions（.github/workflows/original.yml）で動かす
+（この日、Actions から boaters が読めると確かめた。それまでは断られていたので Mac の launchd で動かしていた）。
 終わったレースのオリジナル展示は boaters に残り続けるので、その晩に取れなくても、後からまとめて取れる。
 
-- 30分ごとに起動される（launchd。scripts/setup_mac_collector.sh で設定）。
-- 時間帯は問わず、Mac が起きていれば取る（2026-12-07 持ち主の決定。指示書 3.5 の「大量取得は夜間のみ」を、持ち主の判断で変更）。
-  1本ずつ・2秒以上あける決まりはそのまま。連続5回エラーで止まったら、12時間は取りに行かない。
+- 取るのは夜 23:00〜翌 7:00（WINDOW_START〜WINDOW_END。1日の終わりに取る。持ち主の指示）。
+  7:00 からは通知（notify）が boaters を読むので、同時に2本にならないよう分けている。
+- 1本ずつ・2秒以上あける決まりはそのまま。連続5回エラーで止まったら、その回は止める。
 - まだ取っていない日を古い順に取る（config/settings.json の original_collect.start_date から）。
   その日のレースは 23:00 以降に取る（全レースが終わっているため）。それまでは前の日までの分。
 - 1レース1ページ（直前情報・オリジナル展示のページ）。1本ずつ・2秒以上あける。429/503 は待つ。連続5回エラーで止める。
 - 1日分取り終わるごとに、data/nightly/YYYY/YYYYMMDD/original.json.gz と original.parquet を GitHub に送る。
 
-使い方:  python -m boatrace_ai.original [--force]（--force：時間帯に関係なく取る。試し用）
+使い方:  python -m boatrace_ai.original [--minutes N] [--force]（--minutes：N 分たったら区切る。--force：時間帯に関係なく取る。試し用）
 """
 from __future__ import annotations
 
@@ -33,7 +34,8 @@ from . import fetch
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NIGHTLY = os.environ.get("BOATRACE_NIGHTLY_DIR", os.path.join(ROOT, "data", "nightly"))
 JST = dt.timezone(dt.timedelta(hours=9))
-WINDOW_START = 23            # この時刻以降は、その日のレースも取る
+WINDOW_START = 23            # この時刻から取り始める（その日のレースも取る）
+WINDOW_END = 7               # この時刻になったら止める
 PROGRAMS = "https://raw.githubusercontent.com/boatraceopenapi/programs/gh-pages/docs/v2/{y}/{ymd}.json"
 FINAL = ("ok", "no_data")     # これ以上取り直さない状態
 PAUSE_HOURS = 12              # 連続エラーで止まったら、この時間は取りに行かない
@@ -45,9 +47,14 @@ class OutOfWindow(Exception):
     pass
 
 
+DEADLINE: dt.datetime | None = None   # --minutes の区切り
+
+
 def in_window(now: dt.datetime) -> bool:
-    """取ってよい時間帯か。2026-12-07 の持ち主の決定で、いつでも取る（夜間に限らない）。"""
-    return True
+    """取ってよい時間帯か（夜 23:00〜翌 7:00。2026-12-08 持ち主の指示）。--minutes の区切りを過ぎたら False。"""
+    if DEADLINE is not None and now >= DEADLINE:
+        return False
+    return now.hour >= WINDOW_START or now.hour < WINDOW_END
 
 
 def _settings() -> dict:
@@ -188,8 +195,12 @@ def main(argv=None) -> None:
     ap.add_argument("--no-push", action="store_true", help="GitHub に送らない（試し用）")
     ap.add_argument("--date", help="この日だけ取る（試し用）")
     ap.add_argument("--limit", type=int, help="取るレース数の上限（試し用）")
+    ap.add_argument("--minutes", type=int, help="この分数たったら区切る（GitHub Actions の時間の上限に合わせる）")
     a = ap.parse_args(argv)
     now = dt.datetime.now(JST)
+    global DEADLINE
+    if a.minutes:
+        DEADLINE = now + dt.timedelta(minutes=a.minutes)
     if not a.force and not in_window(now):
         return
     stop_file = os.path.join(ROOT, ".original_collect.stopped")

@@ -1,0 +1,47 @@
+# 夜 23:00〜翌 7:00（日本時間）：オリジナル展示を boaters から取って GitHub に保存する（2026-12-08 持ち主の指示。前は持ち主の Mac）。
+# まだ取っていない日（その日 → 前の日まで → 過去1年分）を順に取る。1本ずつ・2秒以上あける。1日分取るごとに保存する。
+# GitHub の1回の実行は最長6時間なので、23:00 と 3:00 の2回に分け、それぞれ230分で区切る（7:00 になったら止まる）。
+name: original
+on:
+  schedule:
+    - cron: "0 14 * * *"     # UTC 14:00 = 日本時間 23:00
+    - cron: "0 18 * * *"     # UTC 18:00 = 日本時間 3:00
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "この日だけ取る（例 2026-12-07。空なら普段どおり）"
+        required: false
+        default: ""
+      limit:
+        description: "取るレース数の上限（試し用。空なら全部）"
+        required: false
+        default: ""
+concurrency:
+  group: original
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 250
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: collect original exhibition
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          IN_DATE: ${{ inputs.date }}
+          IN_LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(--minutes 230)
+          if [ -n "$IN_DATE" ]; then args+=(--force --date "$IN_DATE"); fi
+          if [ -n "$IN_LIMIT" ]; then args+=(--limit "$IN_LIMIT"); fi
+          python -m boatrace_ai.original "${args[@]}"
