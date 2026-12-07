@@ -78,8 +78,9 @@ def _asof(table: pd.DataFrame, keys: list[str], value_cols: list[str], query: pd
     return out
 
 
-def history_tables(H: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """過去の結果（1行＝1艇、本番の course と着順あり）から日ごとの集計表を作る。"""
+def history_tables(H: pd.DataFrame, nat: pd.DataFrame | None = None) -> dict[str, pd.DataFrame]:
+    """過去の結果（1行＝1艇、本番の course と着順あり）から日ごとの集計表を作る。
+    nat：コース別の全国の率（毎晩1日分を足す時は、スナップショットの値を使う）。"""
     h = H[H.course.notna()].copy()
     h["course"] = h.course.astype(int)
     h["win"] = (h.place == 1).astype(float)
@@ -88,7 +89,8 @@ def history_tables(H: pd.DataFrame) -> dict[str, pd.DataFrame]:
     h["n"] = 1.0
     for t in TECHS:
         h[f"t{t}"] = ((h.win == 1) & (h.technique == t)).astype(float)
-    nat = h.groupby("course")[["win", "top2", "top3"]].mean()
+    if nat is None:
+        nat = h.groupby("course")[["win", "top2", "top3"]].mean()
     h["exp_win"] = h.course.map(nat["win"])
     h["front"] = ((h.boat >= 3) & (h.course < h.boat)).astype(float)
     h["n_front_chance"] = (h.boat >= 3).astype(float)

@@ -27,7 +27,9 @@ def _key(x: dict) -> tuple:
     return (x["race_date"], x["race_stadium_number"], x["race_number"])
 
 
-def load_open_api() -> tuple[pd.DataFrame, pd.DataFrame]:
+def load_open_api(files: dict[str, list[str]] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """files を渡すとそのファイルだけ読む（例：毎晩の処理で1日分の results だけ）。"""
+    files = files or {r: _files(r) for r in ("programs", "previews", "results")}
     races: dict[tuple, dict] = {}
     boats: dict[tuple, dict] = {}
 
@@ -37,7 +39,7 @@ def load_open_api() -> tuple[pd.DataFrame, pd.DataFrame]:
     def boat(k, n):
         return boats.setdefault(k + (n,), {"race_date": k[0], "stadium": k[1], "race_number": k[2], "boat": n})
 
-    for f in _files("programs"):
+    for f in files.get("programs", []):
         for x in json.load(open(f))["programs"]:
             k = _key(x)
             r = race(k)
@@ -65,7 +67,7 @@ def load_open_api() -> tuple[pd.DataFrame, pd.DataFrame]:
                     boat_top3=b.get("racer_assigned_boat_top_3_percent"),
                 )
 
-    for f in _files("previews"):
+    for f in files.get("previews", []):
         for x in json.load(open(f))["previews"]:
             k = _key(x)
             r = race(k)
@@ -82,7 +84,7 @@ def load_open_api() -> tuple[pd.DataFrame, pd.DataFrame]:
                     ex_time=b.get("racer_exhibition_time"), tilt=b.get("racer_tilt_adjustment"),
                 )
 
-    for f in _files("results"):
+    for f in files.get("results", []):
         for x in json.load(open(f))["results"]:
             k = _key(x)
             r = race(k)
@@ -109,6 +111,8 @@ def load_open_api() -> tuple[pd.DataFrame, pd.DataFrame]:
     R = pd.DataFrame(list(races.values()))
     B = pd.DataFrame(list(boats.values()))
     for c in ["has_program", "has_preview", "has_result"]:
+        if c not in R:
+            R[c] = False
         R[c] = R[c].fillna(False).astype(bool)
     return R, B
 

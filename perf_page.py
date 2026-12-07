@@ -1,0 +1,112 @@
+"""成績ページ（指示書 第9章・第14章）。app.py から呼ぶ。"""
+from __future__ import annotations
+
+import html
+
+import pandas as pd
+import streamlit as st
+
+from boatrace_ai import performance as PF
+from boatrace_ai.codes import STADIUMS
+from boatrace_ai.nightly import MARK_BASES
+
+
+@st.cache_data
+def _bets(version: float) -> pd.DataFrame:
+    return PF.load_bets()
+
+
+SHORT = {"AIのおすすめ 10点": "AI 10点", "AIのおすすめ 20点": "AI 20点", "AIのおすすめ 30点": "AI 30点",
+         "本命モード 6点": "本命 6点", "中穴モード 20点": "中穴 20点", "万舟モード 30点": "万舟 30点"}
+WEEKDAY = "月火水木金土日"
+TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
+
+
+def _yen(v) -> str:
+    return f"{int(v):,}"
+
+
+def _signed(v) -> str:
+    v = int(v)
+    cls = "good" if v > 0 else ""
+    return f'<span class="{cls}">{"+" if v > 0 else ""}{v:,}</span>'
+
+
+def _table(s: pd.DataFrame, first: str = "pattern", first_label: str = "パターン") -> str:
+    if s.empty:
+        return '<p class="small">該当するレースがありません。</p>'
+    h = (f'{TABLE}<tr><th>{first_label}</th>'
+         '<th class="num">レース</th><th class="num">的中率</th><th class="num">回収率</th>'
+         '<th class="num">的中金額</th><th class="num">投資額</th><th class="num">収支</th></tr>')
+    for _, r in s.iterrows():
+        h += (f"<tr><td>{html.escape(SHORT.get(str(r[first]), str(r[first])))}</td><td class='num'>{int(r.races):,}</td>"
+              f"<td class='num'>{100 * r.hit_rate:.1f}%</td><td class='num'>{100 * r.roi:.1f}%</td>"
+              f"<td class='num'>{_yen(r.payout)}</td><td class='num'>{_yen(r.investment)}</td>"
+              f"<td class='num'>{_signed(r.profit)}</td></tr>")
+    return h + "</table></div>"
+
+
+def render() -> None:
+    st.markdown("#### 成績")
+    st.markdown('<div class="small">1レース1万円を、どの目が当たっても払戻がほぼ同じになるよう100円単位で振り分けた場合の計算です。'
+                '金額の単位は円。オッズは締切時点（確定）のオッズ、進入は展示の進入で予想しています。'
+                '実際に買う時のオッズとは少しズレることがあります。F・L・欠場で返還された分は投資額に入れていません。</div>',
+                unsafe_allow_html=True)
+    d = _bets(PF.data_version())
+    if d.empty:
+        st.info("まだ記録がありません。毎晩の自動処理が答え合わせをすると、ここに出ます。")
+        return
+
+    unit = st.radio("期間", ["日別", "週", "月", "全期間"], horizontal=True, index=0)
+    value = None
+    if unit == "日別":
+        days = sorted(d.race_date.dt.date.unique(), reverse=True)
+        value = st.selectbox("日付", days, format_func=lambda x: f"{x:%Y-%m-%d}（{WEEKDAY[x.weekday()]}）")
+    elif unit == "週":
+        weeks = sorted((d.race_date - pd.to_timedelta(d.race_date.dt.weekday, unit="D")).dt.date.unique(), reverse=True)
+        value = st.selectbox("週（月曜〜日曜）", weeks,
+                             format_func=lambda x: f"{x:%Y-%m-%d} 〜 {(pd.Timestamp(x) + pd.Timedelta(days=6)):%m-%d}")
+    elif unit == "月":
+        value = st.selectbox("月", sorted(d.race_date.dt.strftime("%Y-%m").unique(), reverse=True))
+    stadiums = sorted(d.stadium.unique())
+    st_sel = st.selectbox("場", [0] + stadiums, format_func=lambda s: "全場" if s == 0 else f"{s:02d} {STADIUMS[s][0]}")
+    key = {"日別": "day", "週": "week", "月": "month", "全期間": "all"}[unit]
+    x = PF.filter_period(d, key, value, st_sel or None)
+    n_races = x.drop_duplicates(["race_date", "stadium", "race_number"]).shape[0]
+    st.markdown(f'<div class="label">対象のレース：{n_races:,}</div>', unsafe_allow_html=True)
+
+    st.markdown("##### 6つのパターン")
+    st.markdown(_table(PF.summarize(x)), unsafe_allow_html=True)
+
+    st.markdown("##### おすすめマーク別")
+    base = st.radio("マークを付ける基準（AIのおすすめの点数）", MARK_BASES, horizontal=True, index=0,
+                    format_func=lambda n: f"{n}点")
+    m = PF.by_mark(x, base)
+    for label in PF.MARK_LABEL.values():
+        g = m[m.mark == label]
+        nr = x[x[f"mark{base}"].map(PF.MARK_LABEL) == label].drop_duplicates(["race_date", "stadium", "race_number"]).shape[0]
+        st.markdown(f"**おすすめが「{label}」のレース**（{nr:,}レース）")
+        st.markdown(_table(g), unsafe_allow_html=True)
+
+    pat = st.selectbox("くわしく見るパターン（場ごと・レースごと）", PF.PATTERN_NAMES)
+    if not st_sel and len(stadiums) > 1:
+        st.markdown("##### 場ごと")
+        s = PF.summarize(x[x.pattern == pat], ["stadium"])
+        s["stadium"] = s.stadium.map(lambda v: STADIUMS[int(v)][0])
+        st.markdown(_table(s, "stadium", "場"), unsafe_allow_html=True)
+
+    st.markdown("##### レースごと")
+    only = st.checkbox("当たったレースだけ", value=False)
+    rr = PF.race_rows(x, pat, only)
+    if rr.empty:
+        st.markdown('<p class="small">該当するレースがありません。</p>', unsafe_allow_html=True)
+        return
+    h = (f'{TABLE}<tr><th>レース</th><th class="num">合成オッズ</th><th>結果</th><th class="num">払戻</th><th>買い目</th></tr>')
+    for _, r in rr.iterrows():
+        mark = "◎" if r.hit else ""
+        combos = html.escape(r.combos.replace(",", " "))
+        h += (f"<tr><td>{r.race_date:%m/%d}<br>{STADIUMS[int(r.stadium)][0]} {int(r.race_number)}R</td>"
+              f"<td class='num'>{r.syn_odds:.2f}倍</td><td>{mark} {html.escape(str(r.result_combo or '中止'))}</td>"
+              f"<td class='num'>{_yen(r.payout)}</td>"
+              f"<td style='white-space:normal; min-width:14rem'><span class='small'>{int(r.n)}点：{combos}</span></td></tr>")
+    st.markdown(h + "</table></div>", unsafe_allow_html=True)

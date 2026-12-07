@@ -1,0 +1,38 @@
+# 毎晩 1:30（日本時間）：前の日の全レースを boaters から取って保存し、AIの予想と6パターンの買い目を記録する（指示書 第8章）
+name: nightly-collect
+on:
+  schedule:
+    - cron: "30 16 * * *"     # UTC 16:30 = 日本時間 1:30
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "日付 YYYY-MM-DD（空なら昨日）"
+        required: false
+      limit:
+        description: "取るレース数の上限（試し用。空なら全部）"
+        required: false
+concurrency:
+  group: data-updates
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: collect
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.date }}" ]; then ARGS="$ARGS --date ${{ github.event.inputs.date }}"; fi
+          if [ -n "${{ github.event.inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ github.event.inputs.limit }}"; fi
+          python -m boatrace_ai.nightly collect $ARGS
+      - name: commit
+        if: always()
+        run: bash scripts/commit_data.sh "chore: nightly collect" data/nightly

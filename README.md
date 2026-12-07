@@ -2,17 +2,37 @@
 
 ボートレース予想アプリ（新版）。既存の `boat-race-app` とは別のアプリです。
 
-## 構成（予定）
+## 構成
 
 | 場所 | 中身 |
 |---|---|
 | `boatrace_ai/` | 予想ロジック（画面なしで単体実行・テストできる） |
 | `scripts/` | 過去データの取り込み・夜間ジョブなど |
-| `data/processed/` | 整えたデータ（Parquet、日付ごと） |
+| `data/processed/` | 過去2年分を整えたデータ（Parquet。git には入れない。`scripts/fetch_history.sh` と `python -m boatrace_ai.ingest` で作り直せる） |
+| `data/nightly/` | 毎晩の処理が保存するデータ（日付ごと。出走表・展示・展示進入・オリジナル展示・確定オッズ・結果・予想・買い目） |
 | `config/` | 5段階の区切りなどの設定 |
 | `reports/` | 分析レポート |
 | `app.py` | Streamlit の画面 |
 | `models/` | 予想モデル・過去成績のスナップショット（画面と毎晩の処理で使う） |
+
+## 毎晩・毎月の自動処理（GitHub Actions）
+
+| ワークフロー | いつ（日本時間） | やること |
+|---|---|---|
+| `nightly-collect` | 毎晩 1:30 | 前の日の全レースを boaters から取る（1本ずつ・2秒以上あける）。展示の進入と確定オッズで予想し、6パターンの買い目（1レース1万円の振り分け）を記録 |
+| `nightly-settle` | 毎朝 4:30 | Boatrace Open API の結果で答え合わせ。過去成績のスナップショットを1日進める |
+| `monthly-retrain` | 毎月2日 6:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
+
+- 取れなかったレースは、次の晩の `nightly-collect` が2日前までさかのぼって取り直します。
+- 答え合わせは、Open API の結果がそろうまで待ちます（3日たったら、そろっていなくても進めます）。
+- どれも GitHub の「Actions」タブから手で動かせます（`nightly-collect` は日付と、試し用のレース数の上限を指定できます）。
+
+手元で動かす時：
+
+```bash
+.venv/bin/python -m boatrace_ai.nightly collect --date 2026-12-06 --limit 3
+.venv/bin/python -m boatrace_ai.nightly settle
+```
 
 ## 秘密情報
 

@@ -1,0 +1,31 @@
+# 毎月2日 6:00（日本時間）：再学習と、答え合わせ・補正のやり直し（指示書 4.4・第8章の4）
+# データは GitHub 上の Boatrace Open API から取るので、boaters には行かない
+name: monthly-retrain
+on:
+  schedule:
+    - cron: "0 21 1 * *"      # 毎月1日 UTC 21:00 = 日本時間 2日 6:00（前の月の最後の日の答え合わせが済んだ後）
+  workflow_dispatch:
+concurrency:
+  group: data-updates
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: fetch history (GitHub only)
+        run: bash scripts/fetch_history.sh
+      - name: ingest
+        run: python -m boatrace_ai.ingest
+      - name: retrain
+        run: python scripts/monthly_retrain.py
+      - name: commit
+        run: bash scripts/commit_data.sh "chore: monthly retrain" models config/settings.json reports/monthly

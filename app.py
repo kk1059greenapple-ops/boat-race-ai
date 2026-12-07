@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import os
 
 import numpy as np
 import pandas as pd
@@ -40,8 +41,15 @@ SET_LABEL = {"ai": "AIのおすすめ", "honmei": "本命モード（40倍未満
 
 # ------------------------------------------------------------------ 共有のもの
 @st.cache_resource
-def assets():
+def _assets(version: tuple):
     return P.load_assets()
+
+
+def assets():
+    """モデル・過去成績のファイルが毎晩・毎月の処理で更新されたら読み直す。"""
+    files = ["phase3_model.pkl", "history_snapshot.pkl", "stadium_ex_mean.json"]
+    return _assets(tuple(os.path.getmtime(os.path.join(P.MODELS, f)) for f in files)
+                   + (os.path.getmtime(os.path.join(P.ROOT, "config", "settings.json")),))
 
 
 @st.cache_resource
@@ -74,6 +82,10 @@ def odds_txt(x):
 
 # ------------------------------------------------------------------ 1. レースを選ぶ
 st.markdown("### 🚤 ボートレース予想AI")
+if st.radio("ページ", ["予想", "成績"], horizontal=True, label_visibility="collapsed") == "成績":
+    import perf_page
+    perf_page.render()
+    st.stop()
 c1, c2 = st.columns([1, 1])
 date = c1.date_input("日付", value=dt.datetime.now(JST).date())
 race_no = c2.selectbox("レース", list(range(1, 13)), format_func=lambda r: f"{r}R")
