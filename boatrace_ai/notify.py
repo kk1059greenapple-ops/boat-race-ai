@@ -257,7 +257,11 @@ def main(argv=None):
     ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
     a = ap.parse_args(argv)
     if a.cmd == "test":
-        ok = send_line("【テスト送信です】ボートレースAIの通知がLINEに届くか確かめるメッセージです。\n" + APP_URL)
+        ok = send_line("【テスト送信です】ボートレースAIの通知の見本です（実際のレースではありません）。\n\n"
+                       "▼ 万舟特化20%以上・条件A/Bの時\n【万舟特化 27%】びわこ 9R（締切 15:05）\n"
+                       "万舟の条件Aにも当てはまります\n\n"
+                       "▼ 的中確率60%以上・合成1.5倍以上の時\n【条件に合うレース】びわこ 9R（締切 15:05）\n"
+                       "■ AIのおすすめ 6点：的中確率 62% ・合成オッズ 1.55倍\n  1-2-3 1-2-4 1-3-2 1-3-4 1-4-2 1-4-3\n\n" + APP_URL)
         print("送れました" if ok else "送れませんでした")
         return 0 if ok else 1
     now = dt.datetime.fromisoformat(a.now).replace(tzinfo=JST) if a.now else None
