@@ -35,5 +35,5 @@
 2. **オリジナル展示の1年分**：Mac で集めている途中（約300日分が残り）。そろったら係数を決め直す（`scripts/fit_original_adjust.py --save`）。
 3. **Streamlit Community Cloud への公開**：2026-12-07 に公開した（アプリ名 boat-race-ai、Python 3.11）。
    - 公開したアプリから boaters の展示・オリジナル展示・オッズが取れることを確かめた（三国1R）。
-   - 見られる人は「Only specific people」にした（ログアウトした状態で開くとログインを求められる）。
+   - 見られる人は「誰でも見られる公開（public）」。指示書どおりログインは付けない（持ち主が決定。制限したい時の手順は README）。
    - Firebase の Secrets も入れた。公開したアプリで「展示を確定」を押し、Firebase の `v2/` に保存できることを確かめた（2026-12-07 三国1R）。
