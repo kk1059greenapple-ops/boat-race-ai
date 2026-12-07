@@ -442,6 +442,6 @@ if rd.exhibition:
     st.markdown(f"<div class='label' style='margin-top:0.6rem'>オリジナル展示：<b>{ex.original_status}</b>"
                 + ("　<b style='color:#dc2626'>※半周タイム</b>" if lap_key == "ot_hanshu" else "") + "</div>"
                 "<table class='t'><tr><th>艇</th>" + "".join(f"<th class='num'>{l}</th>" for _, l in items) + "</tr>" + "".join(trs) + "</table>"
-                "<div class='small'>オリジナル展示は、他の艇より速いほど当たる確率を少し上げる形で予想に入れています（集まった約2か月分のデータで決めた途中経過版。1年分たまったら決め直します）。空の項目は「−」、値がある艇どうしで順位をつけています。</div>",
+                "<div class='small'>オリジナル展示は、他の艇より速いほど当たる確率を少し上げる形で予想に入れています（集まった約3か月分（2026-08-30〜12-06の99日）のデータで決めた途中経過版。1年分たまったら決め直します）。空の項目は「−」、値がある艇どうしで順位をつけています。</div>",
                 unsafe_allow_html=True)
 
