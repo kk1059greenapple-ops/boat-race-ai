@@ -11,6 +11,7 @@ import streamlit as st
 
 from boatrace_ai import fetch, predict as P, recommend as RC
 from boatrace_ai.boat_colors import combo_html
+from boatrace_ai import manshu_odds as MO
 from boatrace_ai.codes import STADIUMS, WIND_DIRECTION
 from boatrace_ai.race_state import RaceState
 from boatrace_ai.storage import FirebaseStore
@@ -52,6 +53,27 @@ def assets():
     extra = [os.path.join(P.ROOT, "config", "settings.json"), os.path.join(P.MODELS, "original_adjust.json")]
     return _assets(tuple(os.path.getmtime(os.path.join(P.MODELS, f)) for f in files)
                    + tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in extra))
+
+
+@st.cache_resource
+def _manshu_odds_model(version: float):
+    return MO.load()
+
+
+def manshu_odds_model():
+    """万舟確率特化（オッズ込み）のモデル。ファイルが更新されたら読み直す。"""
+    return _manshu_odds_model(os.path.getmtime(MO.PATH) if os.path.exists(MO.PATH) else 0)
+
+
+def manshu_with_odds(pred, odds: dict):
+    """万舟確率特化（オッズ込み）。オッズが無い・モデルが無い時は None。"""
+    if not odds:
+        return None
+    c = pred.combos
+    w = (rd.exhibition.weather if rd.exhibition else {}) or {}
+    f = MO.race_features(c.b1.values, c.p.values, c.combo.map(odds).astype(float).values, pred.manshu, stadium, race_no,
+                         rd.program.grade if rd.program else None, w.get("pv_wind"), w.get("pv_wave"))
+    return MO.predict(manshu_odds_model(), f)
 
 
 @st.cache_resource
@@ -244,6 +266,15 @@ if res:
 <div class='card'>
   <div class='label'>万舟確率 <span class='small'>…3連単の払戻が1万円以上になる確率（オッズは使わずAIの予想から計算）</span></div>
   <div class='big'>{pct(pred.manshu)}<span class='badge' style='background:{color};color:white'>{pred.manshu_tier}</span></div>
+</div>
+""", unsafe_allow_html=True)
+    mo = manshu_with_odds(pred, latest)
+    if mo is not None:
+        st.markdown(f"""
+<div class='card'>
+  <div class='label'>万舟確率（特化・オッズ込み） <span class='small'>…AIの予想と今のオッズの両方から計算した参考の数字。
+  買い目・5段階の表示には使っていません。締切までにオッズが動くと変わります</span></div>
+  <div class='big'>{pct(mo)}</div>
 </div>
 """, unsafe_allow_html=True)
     st.markdown("<div class='small'>" + ("✅ オリジナル展示（1周・回り足・直線など）を確率に反映しています（途中経過版）"

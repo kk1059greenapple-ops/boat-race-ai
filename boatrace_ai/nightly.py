@@ -39,6 +39,7 @@ import pandas as pd
 import requests
 
 from . import fetch
+from . import manshu_odds as MO
 from . import predict as P
 from . import recommend as RC
 from .betting import allocate_equal_payout, synthetic_odds
@@ -277,6 +278,13 @@ def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.As
                     original_status=ex.original_status)
         for b in range(1, 7):
             race[f"win{b}"] = float(pr.win.get(b, 0.0))
+        if o:   # 万舟確率特化（オッズ込み・確定オッズ）。参考の記録で、買い目には使わない
+            mo_model = getattr(assets, "_manshu_odds", None)
+            if mo_model is None:
+                mo_model = assets._manshu_odds = MO.load() or False
+            race["manshu_odds"] = MO.predict(mo_model, MO.race_features(
+                d.b1.values, d.p.values, d.odds.astype(float).values, pr.manshu, pg.stadium, pg.race_number,
+                pg.grade, w.get("pv_wind"), w.get("pv_wave"))) if mo_model else None
         C_rows.append(d.assign(**key)[KEY + ["combo", "p", "odds"]])
         if o:
             marks, rows = make_bets(d, key, pr.manshu)

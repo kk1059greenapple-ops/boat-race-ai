@@ -1,0 +1,84 @@
+"""万舟確率特化（オッズ込み）：そのレースが万舟（3連単の払戻1万円以上）になる確率を、AIの予想とオッズの両方から出す。
+
+2026-12-07 持ち主の指示で、AIの本体（オッズを一切使わない予想）とは別に作った参考の数字。
+- AIの本体・買い目・万舟確率（オッズなし）・5段階の表示には使わない。画面と毎晩の記録に、別の数字として出すだけ。
+- 学習はオッズの確定値（締切時点）で行った。画面では締切前のその時のオッズで計算するので、締切までにオッズが動くと数字も変わる。
+- モデルは scripts/train_manshu_odds.py で作る（models/manshu_odds.pkl）。
+"""
+from __future__ import annotations
+
+import os
+import pickle
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PATH = os.path.join(ROOT, "models", "manshu_odds.pkl")
+
+FEATURES = [
+    # AIの予想（オッズなし）から
+    "ai_manshu", "ai_fav_win", "ai_win1", "ai_top_p", "ai_entropy",
+    # オッズから
+    "mkt_manshu", "mkt_top", "mkt_entropy", "mkt_fav_win", "mkt_win1", "fav_odds", "n_under10", "overround",
+    # AIとオッズを合わせて
+    "ai_p_on_100x", "ai_p_on_50x", "ai_mkt_kl", "ai_top_odds", "ai_fav_is_pop",
+    # レース
+    "stadium", "race_number", "grade", "pv_wind", "pv_wave", "n_boats",
+]
+CATEGORICAL = ["stadium"]
+
+
+def _entropy(p):
+    p = p[p > 0]
+    return float(-(p * np.log(p)).sum())
+
+
+def race_features(b1, p, odds, ai_manshu, stadium, race_number, grade, pv_wind, pv_wave) -> dict | None:
+    """1レース分。b1・p・odds は120通り（以下）の配列（同じ並び）。odds が無い目は NaN。オッズが無ければ None。"""
+    b1 = np.asarray(b1, dtype=int)
+    p = np.asarray(p, dtype=float)
+    o = np.asarray(odds, dtype=float)
+    ok = np.isfinite(o) & (o > 0)
+    if ok.sum() < 3:
+        return None
+    inv = np.where(ok, 1.0 / np.where(ok, o, 1.0), 0.0)
+    imp = inv / inv.sum()
+    boats = np.unique(b1)
+    ai_win = {b: p[b1 == b].sum() for b in boats}
+    mk_win = {b: imp[b1 == b].sum() for b in boats}
+    ai_fav = max(ai_win, key=ai_win.get)
+    mk_fav = max(mk_win, key=mk_win.get)
+    top = int(np.argmax(p))
+    q = np.clip(imp, 1e-9, 1)
+    return {
+        "ai_manshu": float(ai_manshu), "ai_fav_win": float(ai_win[ai_fav]), "ai_win1": float(ai_win.get(1, 0.0)),
+        "ai_top_p": float(p.max()), "ai_entropy": _entropy(p),
+        "mkt_manshu": float(imp[o >= 100].sum()), "mkt_top": float(imp.max()), "mkt_entropy": _entropy(imp),
+        "mkt_fav_win": float(mk_win[mk_fav]), "mkt_win1": float(mk_win.get(1, 0.0)), "fav_odds": float(np.nanmin(o[ok])),
+        "n_under10": int((o[ok] < 10).sum()), "overround": float(inv.sum()),
+        "ai_p_on_100x": float(p[ok & (o >= 100)].sum()), "ai_p_on_50x": float(p[ok & (o >= 50)].sum()),
+        "ai_mkt_kl": float((p[ok] * np.log(np.clip(p[ok], 1e-9, 1) / q[ok])).sum()),
+        "ai_top_odds": float(o[top]) if ok[top] else np.nan, "ai_fav_is_pop": int(ai_fav == mk_fav),
+        "stadium": int(stadium), "race_number": int(race_number), "grade": float(grade) if grade is not None else np.nan,
+        "pv_wind": float(pv_wind) if pv_wind is not None else np.nan,
+        "pv_wave": float(pv_wave) if pv_wave is not None else np.nan, "n_boats": int(len(boats)),
+    }
+
+
+def load(path: str = PATH) -> dict | None:
+    return pickle.load(open(path, "rb")) if os.path.exists(path) else None
+
+
+def predict(model: dict, feats: dict | None) -> float | None:
+    """確率（補正後）。オッズが無い時は None。"""
+    if not model or feats is None:
+        return None
+    import pandas as pd
+    X = pd.DataFrame([feats])[model["features"]]
+    X["stadium"] = pd.Categorical(X.stadium, categories=list(range(1, 25)))
+    raw = float(model["booster"].predict(X, num_iteration=model["best_iteration"])[0])
+    c = model.get("calibration")
+    if c:
+        lg = np.log(np.clip(raw, 1e-6, 1 - 1e-6) / (1 - np.clip(raw, 1e-6, 1 - 1e-6)))
+        return float(1 / (1 + np.exp(-(c["coef"] * lg + c["intercept"]))))
+    return raw
