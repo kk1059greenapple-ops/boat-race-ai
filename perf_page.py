@@ -18,7 +18,8 @@ def _bets(version: float) -> pd.DataFrame:
 
 
 SHORT = {"AIのおすすめ 10点": "AI 10点", "AIのおすすめ 20点": "AI 20点", "AIのおすすめ 30点": "AI 30点",
-         "本命モード 6点": "本命 6点", "中穴モード 20点": "中穴 20点", "万舟モード 30点": "万舟 30点"}
+         "本命モード 6点": "本命 6点", "中穴モード 20点": "中穴 20点", "万舟モード 30点": "万舟 30点",
+         "AIのおすすめ 合成2倍": "AI 合成2倍", "AIのおすすめ 合成3倍": "AI 合成3倍"}
 WEEKDAY = "月火水木金土日"
 TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
 
@@ -76,7 +77,7 @@ def render() -> None:
     n_races = x.drop_duplicates(["race_date", "stadium", "race_number"]).shape[0]
     st.markdown(f'<div class="label">対象のレース：{n_races:,}</div>', unsafe_allow_html=True)
 
-    st.markdown("##### 6つのパターン")
+    st.markdown("##### パターンごと")
     st.markdown(_table(PF.summarize(x)), unsafe_allow_html=True)
 
     st.markdown("##### おすすめマーク別")

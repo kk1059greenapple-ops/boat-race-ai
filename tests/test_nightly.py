@@ -24,9 +24,14 @@ def test_make_bets_patterns_and_budget():
     marks, rows = N.make_bets(combos_frame(), KEY)
     assert set(marks) == {"mark10", "mark20", "mark30"}
     assert [r["pattern"] for r in rows] == [p[0] for p in N.PATTERNS]
-    for r, (_, band, n) in zip(rows, N.PATTERNS):
+    for r, (_, band, mode, n) in zip(rows, N.PATTERNS):
         stakes = [int(x) for x in r["stakes"].split(",")] if r["stakes"] else []
-        assert r["n"] <= n and len(stakes) == r["n"]
+        assert len(stakes) == r["n"]
+        if mode == "count":
+            assert r["n"] <= n
+        elif r["n"]:
+            o = np.array([float(x) for x in r["odds"].split(",")])
+            assert 1 / (1 / o).sum() >= n     # 合成オッズがラインを下回らない
         if stakes:
             assert sum(stakes) == 10000 and all(s % 100 == 0 and s >= 100 for s in stakes)
         odds = [float(x) for x in r["odds"].split(",")] if r["odds"] else []
