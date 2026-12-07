@@ -61,6 +61,8 @@ def program_cache() -> dict:
 def firebase():
     try:
         fb = st.secrets["firebase"]
+        if "<" in fb["url"] or "<" in fb["secret"]:   # 見本のまま（未設定）なら保存しない
+            return None
         return FirebaseStore(fb["url"], fb["secret"])
     except Exception:  # noqa: BLE001  secrets が無い時は保存しない
         return None
