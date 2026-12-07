@@ -1,34 +1,37 @@
-"""毎晩の自動処理（指示書 第8章）。
+"""毎晩の自動処理（指示書 第8章）。GitHub Actions で毎朝動かす。boaters には行かない。
 
-  collect：前の日の全レースを boaters から取って保存し（出走表・直前情報・オリジナル展示・展示進入・確定オッズ）、
-           AIの予想と第9章の6パターンの買い目（1レース1万円の振り分け）を記録する。
-  settle ：Boatrace Open API の結果（着順・本番の進入・決まり手・払戻）で答え合わせをし、
-           過去成績のスナップショット（画面の予想に使う）をその日の分だけ進める。
+boaters は GitHub Actions（クラウドのサーバー）からのアクセスを 403 で断るため（2026-12-07 に確認）、
+クラウドでは GitHub 上の公開データだけを使う：
+  - Boatrace Open API：出走表・直前情報（展示タイム・スタート展示・展示進入・チルト・気象）・結果（着順・本番の進入・決まり手・払戻）
+  - turnmark：3連単の確定オッズ（当たりの目のオッズ×100 が払戻と 98.3% のレースで一致＝締切時点のオッズ）
+オリジナル展示は、持ち主の Mac が夜 23:00〜6:00 に boaters から取る（boatrace_ai.original）。
 
-使い方:
-  python -m boatrace_ai.nightly collect [--date YYYY-MM-DD] [--limit N]
-  python -m boatrace_ai.nightly settle
+  run：まだ答え合わせしていない日を古い順に、
+       1. AIの予想（展示の進入・その日より前の過去成績で）と、第9章の6パターンの買い目（1レース1万円の振り分け）を記録
+       2. 結果で答え合わせ
+       3. 過去成績のスナップショット（画面の予想に使う）にその日の結果を足す
+       予想を必ず答え合わせより先にするので、予想に答えが混ざらない。
+
+使い方:  python -m boatrace_ai.nightly run
 
 保存先：data/nightly/YYYY/YYYYMMDD/
-  raw.json.gz     取ったデータそのもの（出走表・展示・オッズ。後から予想をやり直せる）
-  races.parquet   1行＝1レース（気象・オリジナル展示の状態・予想の要約・おすすめマーク）
-  boats.parquet   1行＝1艇（出走表・展示・展示進入・オリジナル展示）
-  combos.parquet  1行＝1つの目（AIの確率・確定オッズ）
-  bets.parquet    1行＝1レース×1パターン（買い目・振り分け・合成オッズ。settle 後に払戻・的中）
-  results.parquet 1行＝1艇（着順・本番の進入・ST）＋ レースの決まり手・払戻（settle で作る）
-  status.json     取れなかったレースとその理由
+  races.parquet          1行＝1レース（気象・予想の要約・おすすめマーク）
+  boats.parquet          1行＝1艇（出走表・直前情報・展示進入）
+  combos.parquet         1行＝1つの目（AIの確率・確定オッズ）
+  bets.parquet           1行＝1レース×1パターン（買い目・振り分け・合成オッズ・払戻・返還・的中）
+  results.parquet        1行＝1艇（着順・本番の進入・ST）
+  results_races.parquet  1行＝1レース（決まり手・3連単の払戻・結果時の気象）
+  status.json            件数とうまくいかなかったこと
+  original.json.gz / original.parquet  オリジナル展示（Mac が書く。boatrace_ai.original）
 """
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import datetime as dt
-import gzip
 import json
 import logging
 import os
 import pickle
-import tempfile
 
 import numpy as np
 import pandas as pd
@@ -47,8 +50,9 @@ SNAPSHOT = os.path.join(ROOT, "models", "history_snapshot.pkl")
 EX_DAILY = os.path.join(ROOT, "models", "stadium_ex_daily.json")
 EX_MEAN = os.path.join(ROOT, "models", "stadium_ex_mean.json")
 OPEN_API = "https://raw.githubusercontent.com/boatraceopenapi/{repo}/gh-pages/docs/v2/{y}/{ymd}.json"
+TURNMARK = "https://raw.githubusercontent.com/turnmark/api/gh-pages/docs/v1/{y}/{ymd}.json"
 JST = dt.timezone(dt.timedelta(hours=9))
-SETTLE_GIVE_UP_DAYS = 3      # 結果がそろわなくても、この日数たったら答え合わせを進める
+GIVE_UP_DAYS = 3      # 結果・オッズがそろわなくても、この日数たったら進める
 EX_MEAN_DAYS = 30
 
 PATTERNS = [("AIのおすすめ 10点", "ai", 10), ("AIのおすすめ 20点", "ai", 20), ("AIのおすすめ 30点", "ai", 30),
@@ -59,41 +63,43 @@ REFUND_PLACES = {14, 15, 16}  # F・L・欠場 → その艇を含む目は返�
 log = logging.getLogger("boatrace_ai.nightly")
 
 
-# ---------------------------------------------------------------- 場所・読み書き
+# ---------------------------------------------------------------- 場所・取得（GitHub 上の公開データ）
 def day_dir(date: str) -> str:
     d = date.replace("-", "")
     return os.path.join(NIGHTLY, d[:4], d)
 
 
-def yesterday_jst() -> str:
-    return (dt.datetime.now(JST).date() - dt.timedelta(days=1)).isoformat()
+def today_jst() -> dt.date:
+    return dt.datetime.now(JST).date()
 
 
-def _read_raw(date: str) -> dict:
-    f = os.path.join(day_dir(date), "raw.json.gz")
-    if os.path.exists(f):
-        with gzip.open(f, "rt", encoding="utf-8") as fh:
-            return json.load(fh)
-    return {"date": date, "races": {}}
-
-
-def _write_raw(date: str, raw: dict) -> None:
-    os.makedirs(day_dir(date), exist_ok=True)
-    f = os.path.join(day_dir(date), "raw.json.gz")
-    with gzip.open(f + ".tmp", "wt", encoding="utf-8") as fh:
-        json.dump(raw, fh, ensure_ascii=False)
-    os.replace(f + ".tmp", f)
-
-
-def open_api_json(repo: str, date: str) -> dict | None:
-    """Boatrace Open API（GitHub 上の JSON）を1ファイル取る。boaters には行かない。無ければ None。"""
-    ymd = date.replace("-", "")
-    r = requests.get(OPEN_API.format(repo=repo, y=ymd[:4], ymd=ymd), timeout=60,
-                     headers={"User-Agent": fetch.USER_AGENT})
+def _get_json(url: str) -> dict | None:
+    r = requests.get(url, timeout=120, headers={"User-Agent": fetch.USER_AGENT})
     if r.status_code == 404:
         return None
     r.raise_for_status()
     return r.json()
+
+
+def open_api_json(repo: str, date: str) -> dict | None:
+    """Boatrace Open API（GitHub 上の JSON）を1ファイル取る。無ければ None。"""
+    ymd = date.replace("-", "")
+    return _get_json(OPEN_API.format(repo=repo, y=ymd[:4], ymd=ymd))
+
+
+def turnmark_odds(date: str) -> dict[tuple[int, int], dict[str, float]] | None:
+    """turnmark の3連単オッズ {(場, R): {"1-2-3": 8.6, ...}}。まだ無ければ None。"""
+    ymd = date.replace("-", "")
+    t = _get_json(TURNMARK.format(y=ymd[:4], ymd=ymd))
+    if not t:
+        return None
+    out = {}
+    for s, sv in t["programs"]["stadiums"].items():
+        for rn, r in sv["races"].items():
+            tri = (r.get("odds") or {}).get("trifecta") or {}
+            out[(int(s), int(rn))] = {f"{a}-{b}-{c}": float(v) for a, d1 in tri.items() for b, d2 in d1.items()
+                                      for c, v in d2.items() if v and float(v) > 0}
+    return out
 
 
 def results_final(date: str) -> bool:
@@ -119,51 +125,60 @@ def race_list(date: str) -> list[tuple[int, int]]:
     return sorted({(int(x["race_stadium_number"]), int(x["race_number"])) for x in j["programs"]})
 
 
-# ---------------------------------------------------------------- collect
-def collect(date: str, limit: int | None = None) -> dict:
-    """前の日の全レースを取る。取れたレースは二度と取りに行かない（途中から再開できる）。"""
-    raw = _read_raw(date)
-    races = race_list(date)
-    if limit:
-        races = races[:limit]
-    log.info("%s: %d races (already %d)", date, len(races), sum(v.get("status") == "ok" for v in raw["races"].values()))
-    n_new = 0
-    try:
-        for st, rn in races:
-            k = f"{st:02d}-{rn:02d}"
-            if raw["races"].get(k, {}).get("status") == "ok":
-                continue
-            rec = {"stadium": st, "race_number": rn}
-            try:
-                pg = fetch.fetch_program(date, st, rn)
-                if pg is None:
-                    rec["status"] = "no_program"
-                else:
-                    ex = fetch.fetch_exhibition(date, st, rn)
-                    odds, t = fetch.fetch_odds(date, st, rn)
-                    rec.update(program=dataclasses.asdict(pg), exhibition=dataclasses.asdict(ex) if ex else None,
-                               odds=odds, odds_fetched_at=t,
-                               status="ok" if (ex is not None and ex.has_exhibition and len(odds) > 0) else "partial")
-            except FileNotFoundError:
-                rec["status"] = "not_found"
-            raw["races"][k] = rec
-            n_new += 1
-            if n_new % 10 == 0:
-                _write_raw(date, raw)
-    except fetch.FetchStopped as e:
-        log.error("取得を止めました（連続エラー）: %s", e)
-        raw["stopped"] = str(e)
-    finally:
-        _write_raw(date, raw)
-    return raw
+# ---------------------------------------------------------------- Open API → 予想の入力（画面と同じ形）
+def _z(v):
+    """Open API は展示タイム・体重の「データなし」を 0 で出す。"""
+    return None if v in (None, 0, 0.0) else v
+
+
+def records_from_open(programs: dict, previews: dict | None) -> list[tuple]:
+    """(Program, Exhibition or None) のリスト。boaters から取った時と同じ形にして predict に渡す。
+    展示の時点で欠場の艇（展示の進入も展示タイムも無い艇。他の艇には有る時）は absent にする。"""
+    pv = {(int(x["race_stadium_number"]), int(x["race_number"])): x for x in (previews or {}).get("previews", [])}
+    out = []
+    for x in programs["programs"]:
+        k = (int(x["race_stadium_number"]), int(x["race_number"]))
+        v = pv.get(k)
+        vb = {b["racer_boat_number"]: b for b in (v or {}).get("boats", [])}
+        has_ex = any(_z(b.get("racer_exhibition_time")) for b in vb.values())
+        racers = []
+        for b in x["boats"]:
+            e = vb.get(b["racer_boat_number"], {})
+            absent = has_ex and e.get("racer_course_number") is None and not _z(e.get("racer_exhibition_time"))
+            racers.append({
+                "boat": b["racer_boat_number"], "racer_number": b.get("racer_number"), "racer_name": b.get("racer_name"),
+                "absent": bool(absent), "racer_class": b.get("racer_class_number"), "branch": b.get("racer_branch_number"),
+                "age": b.get("racer_age"), "weight": _z(b.get("racer_weight")),
+                "f_count": b.get("racer_flying_count"), "l_count": b.get("racer_late_count"),
+                "avg_st": b.get("racer_average_start_timing"),
+                "nat_win_rate": b.get("racer_national_top_1_percent"), "nat_top2": b.get("racer_national_top_2_percent"),
+                "nat_top3": b.get("racer_national_top_3_percent"), "loc_win_rate": b.get("racer_local_top_1_percent"),
+                "loc_top2": b.get("racer_local_top_2_percent"), "loc_top3": b.get("racer_local_top_3_percent"),
+                "motor_no": b.get("racer_assigned_motor_number"), "motor_top2": b.get("racer_assigned_motor_top_2_percent"),
+                "motor_top3": b.get("racer_assigned_motor_top_3_percent"), "boat_no": b.get("racer_assigned_boat_number"),
+                "boat_top2": b.get("racer_assigned_boat_top_2_percent"), "boat_top3": b.get("racer_assigned_boat_top_3_percent"),
+            })
+        racers.sort(key=lambda r: r["boat"])
+        pg = fetch.Program(date=x["race_date"], stadium=k[0], race_number=k[1], closed_at=x.get("race_closed_at"),
+                           grade=x.get("race_grade_number"), grade_raw=None, title=x.get("race_title"),
+                           subtitle=x.get("race_subtitle"), distance=x.get("race_distance"), entry_method=None,
+                           day_number=None, racers=racers)
+        ex = None
+        if v is not None:
+            boats = [{"boat": n, "ex_course": e.get("racer_course_number"), "ex_st": e.get("racer_start_timing"),
+                      "ex_time": _z(e.get("racer_exhibition_time")), "tilt": e.get("racer_tilt_adjustment"),
+                      "weight_adj": e.get("racer_weight_adjustment"), "ex_weight": _z(e.get("racer_weight"))}
+                     for n, e in sorted(vb.items())]
+            w = {"pv_wind": v.get("race_wind"), "pv_wind_dir": v.get("race_wind_direction_number"), "pv_wave": v.get("race_wave"),
+                 "pv_weather": v.get("race_weather_number"), "pv_temp": v.get("race_temperature"),
+                 "pv_water_temp": v.get("race_water_temperature")}
+            ex = fetch.Exhibition(date=x["race_date"], stadium=k[0], race_number=k[1], weather=w, boats=boats,
+                                  original_status="", original_items=[])
+        out.append((pg, ex))
+    return out
 
 
 # ---------------------------------------------------------------- 予想と買い目
-def _history_ok(assets: P.Assets, date: str) -> bool:
-    """その日の結果がまだスナップショットに入っていない（＝予想に答えが混ざらない）こと。"""
-    return pd.Timestamp(assets.snapshot["last_date"]) < pd.Timestamp(date)
-
-
 def make_bets(d: pd.DataFrame, key: dict) -> tuple[dict, list[dict]]:
     """1レース分（combo, p, odds）から、おすすめマーク（10・20・30点の基準）と第9章の6パターンの買い目・振り分け。
     締切時点（確定）のオッズがある目だけから、確率の高い順に選ぶ。"""
@@ -179,78 +194,73 @@ def make_bets(d: pd.DataFrame, key: dict) -> tuple[dict, list[dict]]:
     return marks, rows
 
 
-def predict_day(date: str, assets: P.Assets | None = None) -> None:
-    """raw.json.gz から予想・買い目を作り、Parquet に書く（取り直しなしで何度でもやり直せる）。"""
-    assets = assets or P.load_assets()
-    raw = _read_raw(date)
+def _history_ok(assets: P.Assets, date: str) -> bool:
+    """その日の結果がまだスナップショットに入っていない（＝予想に答えが混ざらない）こと。"""
+    return pd.Timestamp(assets.snapshot["last_date"]) < pd.Timestamp(date)
+
+
+def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.Assets) -> dict:
+    """予想・買い目を作り、Parquet に書く。"""
     if not _history_ok(assets, date):
         raise RuntimeError(f"{date} の結果がすでに過去成績に入っています（{assets.snapshot['last_date']}まで）。予想をかけません。")
+    odds = odds or {}
     R_rows, B_rows, C_rows, S_rows = [], [], [], []
-    for k, rec in sorted(raw["races"].items()):
-        if rec.get("status") not in ("ok", "partial") or not rec.get("program"):
-            continue
-        pg = fetch.Program(**rec["program"])
-        ex = fetch.Exhibition(**rec["exhibition"]) if rec.get("exhibition") else None
+    for pg, ex in records:
         key = {"race_date": pd.Timestamp(date), "stadium": pg.stadium, "race_number": pg.race_number}
-        # 1艇ずつ（出走表＋展示）
         exb = {b["boat"]: b for b in (ex.boats if ex else [])}
         for r in pg.racers:
-            row = dict(key, **{c: v for c, v in r.items()})
+            row = dict(key, **r)
             row.update({c: v for c, v in exb.get(r["boat"], {}).items() if c != "boat"})
             B_rows.append(row)
         w = ex.weather if ex else {}
-        race = dict(key, title=pg.title, subtitle=pg.subtitle, grade=pg.grade, grade_raw=pg.grade_raw,
-                    distance=pg.distance, entry_method=pg.entry_method, day_number=pg.day_number, closed_at=pg.closed_at,
-                    **{c: w.get(c) for c in ("pv_weather", "pv_temp", "pv_wind", "pv_wind_dir", "pv_water_temp", "pv_wave")},
-                    original_status=ex.original_status if ex else "なし",
-                    original_items=",".join(ex.original_items) if ex else "",
-                    collect_status=rec["status"])
-        odds = rec.get("odds") or {}
-        if ex is None or not ex.has_exhibition or not odds:
-            race["predicted"] = False
+        race = dict(key, title=pg.title, subtitle=pg.subtitle, grade=pg.grade, distance=pg.distance, closed_at=pg.closed_at,
+                    **{c: w.get(c) for c in ("pv_weather", "pv_temp", "pv_wind", "pv_wind_dir", "pv_water_temp", "pv_wave")})
+        o = odds.get((pg.stadium, pg.race_number)) or {}
+        n_run = sum(not r["absent"] for r in pg.racers)
+        if ex is None or not ex.has_exhibition or n_run < 3:
+            race.update(predicted=False, reason="展示なし" if (ex is None or not ex.has_exhibition) else "出走3艇未満")
             R_rows.append(race)
             continue
         # 予想は展示の進入コースで（第8章）。オッズは予想の後で使う
         entry = P.default_entry(pg, ex)
         pr = P.predict(assets, pg, ex, entry)
-        d = RC.with_odds(pr.combos, odds)
-        race.update(predicted=True, entry=json.dumps({str(b): int(c) for b, c in entry.items()}),
+        d = RC.with_odds(pr.combos, o)
+        race.update(predicted=True, has_odds=bool(o), entry=json.dumps({str(b): int(c) for b, c in entry.items()}),
                     manshu=pr.manshu, manshu_tier=pr.manshu_tier, favorite=pr.favorite,
-                    favorite_win=float(pr.win.max()), popular_favorite=RC.popular_favorite(odds),
+                    favorite_win=float(pr.win.max()), popular_favorite=RC.popular_favorite(o),
                     history_date=assets.snapshot["last_date"])
         for b in range(1, 7):
             race[f"win{b}"] = float(pr.win.get(b, 0.0))
         C_rows.append(d.assign(**key)[KEY + ["combo", "p", "odds"]])
-        marks, rows = make_bets(d, key)
-        race.update(marks)
-        S_rows += rows
+        if o:
+            marks, rows = make_bets(d, key)
+            race.update(marks)
+            S_rows += rows
         R_rows.append(race)
     out = day_dir(date)
     os.makedirs(out, exist_ok=True)
     pd.DataFrame(R_rows).to_parquet(os.path.join(out, "races.parquet"), index=False)
     B = pd.DataFrame(B_rows)
-    for c in B.columns:      # 混ざった型（None と数字など）を Parquet に書けるように
-        if B[c].dtype == object and c not in ("racer_name", "racer_class_raw", "parts", "propeller", "branch"):
+    for c in B.columns:
+        if B[c].dtype == object and c != "racer_name":
             conv = pd.to_numeric(B[c], errors="coerce")
             if conv.notna().sum() == B[c].notna().sum():
                 B[c] = conv
-    B.astype({c: str for c in B.columns if B[c].dtype == object}).to_parquet(os.path.join(out, "boats.parquet"), index=False)
+    B.to_parquet(os.path.join(out, "boats.parquet"), index=False)
     if C_rows:
         C = pd.concat(C_rows)
         C["p"] = C.p.astype("float32")
         C["odds"] = C.odds.astype("float32")
         C.to_parquet(os.path.join(out, "combos.parquet"), index=False)
     pd.DataFrame(S_rows).to_parquet(os.path.join(out, "bets.parquet"), index=False)
-    status = {"date": date, "races_listed": len(raw["races"]),
-              "by_status": pd.Series([v.get("status") for v in raw["races"].values()]).value_counts().to_dict(),
-              "predicted": int(sum(r.get("predicted", False) for r in R_rows)),
-              "stopped": raw.get("stopped"), "history_date": assets.snapshot["last_date"],
-              "problems": {k: v.get("status") for k, v in raw["races"].items() if v.get("status") != "ok"}}
-    json.dump(status, open(os.path.join(out, "status.json"), "w"), ensure_ascii=False, indent=1)
-    log.info("%s: predicted %d races", date, status["predicted"])
+    R = pd.DataFrame(R_rows)
+    return {"races": len(R), "predicted": int(R.predicted.sum()) if len(R) else 0,
+            "with_odds": int(R.get("has_odds", pd.Series(dtype=bool)).fillna(False).sum()),
+            "not_predicted": R[~R.predicted.astype(bool)].get("reason", pd.Series(dtype=str)).value_counts().to_dict() if len(R) else {},
+            "history_date": assets.snapshot["last_date"]}
 
 
-# ---------------------------------------------------------------- settle（答え合わせ）
+# ---------------------------------------------------------------- 答え合わせ
 def results_frame(j: dict, date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Open API の results を、1行＝1レース と 1行＝1艇 に。"""
     races, boats = [], []
@@ -273,10 +283,10 @@ def results_frame(j: dict, date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 def settle_bets(bets: pd.DataFrame, RR: pd.DataFrame, RB: pd.DataFrame) -> pd.DataFrame:
     """払戻・返還・的中を付ける。
     - 当たった目：賭け金 ÷ 100 × 払戻（同着で当たりが2つある時は両方）
-    - 返還：F・L・欠場の艇を含む目、3連単が不成立（払戻なし）のレースは全部。返還分は投資額から引く
+    - 返還：F・L・欠場の艇を含む目、3連単が不成立（払戻なし）のレースは全部。返還分は投資額から引く（2026-12-07 決定）
     """
     rr = RR.set_index(KEY)
-    refund_boats = RB[RB.place_raw.isin(REFUND_PLACES)].groupby(KEY).boat.apply(set).to_dict()
+    refund_boats = RB[RB.place_raw.isin(REFUND_PLACES)].groupby(KEY).boat.apply(set).to_dict() if len(RB) else {}
     out = []
     for _, b in bets.iterrows():
         k = (b.race_date, b.stadium, b.race_number)
@@ -304,7 +314,11 @@ def settle_bets(bets: pd.DataFrame, RR: pd.DataFrame, RB: pd.DataFrame) -> pd.Da
 
 
 def _snapshot_add_day(snap: dict, RR: pd.DataFrame, RB: pd.DataFrame, date: str) -> dict:
-    """その日の結果を、選手×コースなどの合計に足す（フェーズ1の除外ルールと同じ：中止・1着同着のレース、欠場の艇は入れない）。"""
+    """その日の結果を、選手×コースなどの合計に足す（フェーズ1の除外ルールと同じ：中止・1着同着のレース、欠場の艇は入れない）。
+    コース別の全国の率（nat）は、月1回の作り直しまで固定。"""
+    snap["last_date"] = date
+    if RB.empty:
+        return snap
     B = RB.merge(RR[KEY + ["technique"]], on=KEY)
     B["place"] = B.place_raw.where(B.place_raw.between(1, 6))
     g = B.groupby(KEY)
@@ -312,7 +326,6 @@ def _snapshot_add_day(snap: dict, RR: pd.DataFrame, RB: pd.DataFrame, date: str)
     B = B.merge(ok.rename("ok").reset_index(), on=KEY)
     B = B[B.ok & (B.place_raw != 16)]
     if B.empty:
-        snap["last_date"] = date
         return snap
     tabs = history_tables(B, nat=snap["nat"])
     last = pd.Timestamp(date)
@@ -321,7 +334,6 @@ def _snapshot_add_day(snap: dict, RR: pd.DataFrame, RB: pd.DataFrame, date: str)
         t = pd.concat([snap[name].drop(columns="race_date"), add]).groupby(keys).sum().reset_index()
         t["race_date"] = last
         snap[name] = t
-    snap["last_date"] = date
     return snap
 
 
@@ -332,7 +344,7 @@ def _ex_mean_add_day(date: str, previews: dict | None) -> None:
         acc: dict[str, list[float]] = {}
         for x in previews["previews"]:
             for b in x["boats"]:
-                t = b.get("racer_exhibition_time")
+                t = _z(b.get("racer_exhibition_time"))
                 if t:
                     a = acc.setdefault(str(int(x["race_stadium_number"])), [0.0, 0])
                     a[0] += t
@@ -351,36 +363,57 @@ def _ex_mean_add_day(date: str, previews: dict | None) -> None:
               open(EX_MEAN, "w"), indent=1)
 
 
-def settle(today: str | None = None) -> list[str]:
-    """スナップショットの最終日の翌日から昨日まで、順番に答え合わせ。結果がそろっていない日で止まる（次の日にやり直す）。"""
-    today = today or dt.datetime.now(JST).date().isoformat()
-    snap = pickle.load(open(SNAPSHOT, "rb"))
+# ---------------------------------------------------------------- 1日ずつ：予想 → 答え合わせ → 過去成績を進める
+def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
+    """その日を処理できたら True。データがまだそろっていなければ False（次回にやり直す）。"""
+    age = (pd.Timestamp(today) - pd.Timestamp(date)).days
+    prog, prev, res = open_api_json("programs", date), open_api_json("previews", date), open_api_json("results", date)
+    if not prog:
+        if age < GIVE_UP_DAYS:
+            log.info("%s: 出走表がまだありません", date)
+            return False
+        prog = {"programs": []}
+    n_prog = len({(x["race_stadium_number"], x["race_number"]) for x in prog["programs"]})
+    n_res = len({(x["race_stadium_number"], x["race_number"]) for x in (res or {}).get("results", [])
+                 if any(b.get("racer_place_number") for b in x["boats"])})
+    final = n_res >= n_prog or results_final(date)
+    odds = turnmark_odds(date)
+    if (not final or odds is None) and age < GIVE_UP_DAYS:
+        log.info("%s: まだそろっていません（結果 %d/%d、最終版=%s、オッズ=%s）。次回にやり直します",
+                 date, n_res, n_prog, final, odds is not None)
+        return False
+    status = {"date": date, "processed_at": dt.datetime.now(JST).isoformat(timespec="seconds"),
+              "races_in_program": n_prog, "races_with_result": n_res, "results_final": bool(final),
+              "odds_races": len(odds or {})}
+    status.update(predict_day(date, records_from_open(prog, prev), odds, assets))
+    RR, RB = results_frame(res, date) if res else (pd.DataFrame(columns=KEY + ["technique", "trifecta"]),
+                                                  pd.DataFrame(columns=KEY + ["boat", "place_raw"]))
+    out = day_dir(date)
+    RB.to_parquet(os.path.join(out, "results.parquet"), index=False)
+    RR.to_parquet(os.path.join(out, "results_races.parquet"), index=False)
+    bets = pd.read_parquet(os.path.join(out, "bets.parquet"))
+    if len(bets):
+        sb = settle_bets(bets, RR, RB)
+        sb.to_parquet(os.path.join(out, "bets.parquet"), index=False)
+        status["settled_races"] = int(sb[sb.settled].drop_duplicates(KEY).shape[0])
+    assets.snapshot = _snapshot_add_day(assets.snapshot, RR, RB, date)
+    _ex_mean_add_day(date, prev)
+    pickle.dump(assets.snapshot, open(SNAPSHOT, "wb"))
+    json.dump(status, open(os.path.join(out, "status.json"), "w"), ensure_ascii=False, indent=1)
+    log.info("%s: %s", date, status)
+    return True
+
+
+def run(today: dt.date | None = None) -> list[str]:
+    today = today or today_jst()
+    assets = P.load_assets()
     done = []
-    d = pd.Timestamp(snap["last_date"]) + pd.Timedelta(days=1)
-    while d < pd.Timestamp(today):
+    d = pd.Timestamp(assets.snapshot["last_date"]) + pd.Timedelta(days=1)
+    while d.date() < today:
         date = d.date().isoformat()
-        prog, res = open_api_json("programs", date), open_api_json("results", date)
-        n_prog = len({(x["race_stadium_number"], x["race_number"]) for x in prog["programs"]}) if prog else 0
-        n_res = len({(x["race_stadium_number"], x["race_number"]) for x in res["results"]
-                     if any(b.get("racer_place_number") for b in x["boats"])}) if res else 0
-        age = (pd.Timestamp(today) - d).days
-        if n_res < n_prog and age < SETTLE_GIVE_UP_DAYS and not results_final(date):
-            log.info("%s: 結果がまだそろっていません（%d / %d）。次回にやり直します", date, n_res, n_prog)
+        if not process_day(date, today, assets):
             break
-        RR, RB = results_frame(res, date) if res else (pd.DataFrame(columns=KEY + ["technique", "trifecta"]),
-                                                      pd.DataFrame(columns=KEY + ["boat", "place_raw"]))
-        out = day_dir(date)
-        if os.path.exists(os.path.join(out, "bets.parquet")):
-            if not RR.empty:
-                RB.to_parquet(os.path.join(out, "results.parquet"), index=False)
-                RR.to_parquet(os.path.join(out, "results_races.parquet"), index=False)
-            bets = pd.read_parquet(os.path.join(out, "bets.parquet"))
-            if len(bets):
-                settle_bets(bets, RR, RB).to_parquet(os.path.join(out, "bets.parquet"), index=False)
-        snap = _snapshot_add_day(snap, RR, RB, date)
-        _ex_mean_add_day(date, open_api_json("previews", date))
-        pickle.dump(snap, open(SNAPSHOT, "wb"))
-        log.info("%s: 答え合わせ済み（結果 %d / %d レース。結果の無いレースは中止として扱う）", date, n_res, n_prog)
+        assets.stadium_ex_mean = {int(k): v for k, v in json.load(open(EX_MEAN))["mean"].items()}
         done.append(date)
         d += pd.Timedelta(days=1)
     return done
@@ -389,36 +422,10 @@ def settle(today: str | None = None) -> list[str]:
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["collect", "predict", "settle"])
-    ap.add_argument("--date", help="YYYY-MM-DD（collect / predict。省略で昨日）")
-    ap.add_argument("--limit", type=int, help="collect で取るレース数の上限（試し用）")
-    ap.add_argument("--retry-days", type=int, default=2, help="collect で、取れていないレースを何日前までやり直すか")
+    ap.add_argument("cmd", choices=["run"])
+    ap.add_argument("--today", help="試し用：この日を「今日」とみなす（YYYY-MM-DD）")
     a = ap.parse_args(argv)
-    if a.cmd == "settle":
-        print("settled:", settle())
-        return
-    date = a.date or yesterday_jst()
-    if a.cmd == "collect":
-        # 前の日までに取れなかったレースを取り直す。データは保存するが、予想は答え合わせ前の日にだけかける
-        # （答え合わせ済みの日は、その日の結果が過去成績に入っているため）
-        assets = P.load_assets()
-        for back in range(a.retry_days, 0, -1):
-            d0 = (pd.Timestamp(date) - pd.Timedelta(days=back)).date().isoformat()
-            raw0 = _read_raw(d0)
-            if raw0["races"] and any(v.get("status") not in ("ok", "no_program") for v in raw0["races"].values()):
-                collect(d0)
-                if _history_ok(assets, d0):
-                    predict_day(d0, assets)
-        raw = collect(date, a.limit)
-        # 一時的なエラーで取れなかったレースは、その場でもう一度だけ取り直す
-        if not raw.get("stopped") and any(v.get("status") not in ("ok", "no_program") for v in raw["races"].values()):
-            collect(date, a.limit)
-        if _history_ok(assets, date):
-            predict_day(date, assets)
-        else:
-            log.warning("%s の結果はすでに過去成績に入っているため、予想はかけません（データだけ保存）", date)
-    else:
-        predict_day(date)
+    print("processed:", run(dt.date.fromisoformat(a.today) if a.today else None))
 
 
 if __name__ == "__main__":

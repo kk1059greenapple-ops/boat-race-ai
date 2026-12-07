@@ -11,3 +11,5 @@ data/processed/*.parquet
 data/features/
 models/phase3_calibration.pkl
 tests/fixtures/*.html
+.original_collect.lock
+.original_collect.stopped

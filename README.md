@@ -15,23 +15,27 @@
 | `app.py` | Streamlit の画面 |
 | `models/` | 予想モデル・過去成績のスナップショット（画面と毎晩の処理で使う） |
 
-## 毎晩・毎月の自動処理（GitHub Actions）
+## 毎晩・毎月の自動処理
 
-| ワークフロー | いつ（日本時間） | やること |
+boaters は GitHub Actions（クラウドのサーバー）からのアクセスを断る（403）ため、
+クラウドでは GitHub 上の公開データ（Boatrace Open API・turnmark）だけを使い、
+オリジナル展示だけは持ち主の Mac で取ります。
+
+| どこで | いつ（日本時間） | やること |
 |---|---|---|
-| `nightly-collect` | 毎晩 1:30 | 前の日の全レースを boaters から取る（1本ずつ・2秒以上あける）。展示の進入と確定オッズで予想し、6パターンの買い目（1レース1万円の振り分け）を記録 |
-| `nightly-settle` | 毎朝 4:30 | Boatrace Open API の結果で答え合わせ。過去成績のスナップショットを1日進める |
-| `monthly-retrain` | 毎月2日 6:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
+| GitHub Actions `nightly` | 毎朝 7:30 | 前の日の全レースに予想をかけ（展示の進入・確定オッズ）、6パターンの買い目を記録し、結果で答え合わせ。過去成績のスナップショットを1日進める |
+| GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
+| Mac（launchd） | 30分ごとに起動。夜 23:00〜6:00 の間だけ取る | まだ取っていない日のオリジナル展示を boaters から取り、GitHub に送る（1本ずつ・2秒以上あける） |
 
-- 取れなかったレースは、次の晩の `nightly-collect` が2日前までさかのぼって取り直します。
-- 答え合わせは、Open API の結果がそろうまで待ちます（3日たったら、そろっていなくても進めます）。
-- どれも GitHub の「Actions」タブから手で動かせます（`nightly-collect` は日付と、試し用のレース数の上限を指定できます）。
+- `nightly` は、Open API の結果の最終版と turnmark のオッズがそろうまで待ちます（3日たったら、そろっていなくても進めます）。
+- Mac がスリープしている間は動きません。夜に Mac が起きていれば、取っていない日の分を古い順に取ります。
+- Mac の係の設定：`bash scripts/setup_mac_collector.sh`（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。
 
 手元で動かす時：
 
 ```bash
-.venv/bin/python -m boatrace_ai.nightly collect --date 2026-12-06 --limit 3
-.venv/bin/python -m boatrace_ai.nightly settle
+.venv/bin/python -m boatrace_ai.nightly run
+.venv/bin/python -m boatrace_ai.original --force --no-push --date 2026-12-06 --limit 3
 ```
 
 ## 秘密情報

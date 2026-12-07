@@ -1,0 +1,31 @@
+# 毎朝 7:30（日本時間）：前の日の全レースに AI の予想をかけ、6パターンの買い目を記録し、結果で答え合わせする（指示書 第8章）
+# 使うのは GitHub 上の公開データだけ（Boatrace Open API・turnmark）。boaters はクラウドからのアクセスを断るため使わない。
+# （Open API の結果の最終版は 3:30 ごろ、turnmark の確定オッズは 6:10 ごろに出る）
+name: nightly
+on:
+  schedule:
+    - cron: "30 22 * * *"     # UTC 22:30 = 日本時間 7:30
+  workflow_dispatch:
+concurrency:
+  group: data-updates
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: predict and settle
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m boatrace_ai.nightly run
+      - name: commit
+        run: |
+          bash scripts/commit_data.sh "chore: nightly" data/nightly models/history_snapshot.pkl models/stadium_ex_daily.json models/stadium_ex_mean.json

@@ -28,7 +28,7 @@ def load_bets(root: str = NIGHTLY) -> pd.DataFrame:
         if b.empty or "settled" not in b:
             continue
         rf = os.path.join(os.path.dirname(f), "races.parquet")
-        r = pd.read_parquet(rf)[KEY + [f"mark{n}" for n in MARK_BASES] + ["manshu_tier", "favorite", "favorite_win"]]
+        r = pd.read_parquet(rf).reindex(columns=KEY + [f"mark{n}" for n in MARK_BASES] + ["manshu_tier", "favorite", "favorite_win"])
         out.append(b[b.settled.astype(bool)].merge(r, on=KEY, how="left"))
     if not out:
         return pd.DataFrame()

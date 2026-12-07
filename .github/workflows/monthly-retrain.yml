@@ -1,9 +1,9 @@
-# 毎月2日 6:00（日本時間）：再学習と、答え合わせ・補正のやり直し（指示書 4.4・第8章の4）
+# 毎月2日 9:00（日本時間）：再学習と、答え合わせ・補正のやり直し（指示書 4.4・第8章の4）
 # データは GitHub 上の Boatrace Open API から取るので、boaters には行かない
 name: monthly-retrain
 on:
   schedule:
-    - cron: "0 21 1 * *"      # 毎月1日 UTC 21:00 = 日本時間 2日 6:00（前の月の最後の日の答え合わせが済んだ後）
+    - cron: "0 0 2 * *"       # 毎月2日 UTC 0:00 = 日本時間 2日 9:00（前の月の最後の日の答え合わせが済んだ後）
   workflow_dispatch:
 concurrency:
   group: data-updates

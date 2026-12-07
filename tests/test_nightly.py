@@ -81,3 +81,21 @@ def test_summarize_and_by_mark():
     assert m[(m.mark == "本命") & (m.pattern == "本命モード 6点")].races.iloc[0] == 2
     assert PF.filter_period(d, "day", "2026-12-07").empty
     assert len(PF.filter_period(d, "week", "2026-11-30")) == len(d)
+
+
+def test_records_from_open_absent_and_zero():
+    """Open API の 0（データなし）は空にし、展示に出ていない艇は欠場にする。"""
+    prog = {"programs": [{"race_date": "2026-12-06", "race_stadium_number": 2, "race_number": 1, "race_grade_number": 5,
+                          "race_title": "t", "race_subtitle": "s", "race_distance": 1800, "race_closed_at": None,
+                          "boats": [{"racer_boat_number": b, "racer_number": 4000 + b, "racer_weight": 0 if b == 2 else 52}
+                                    for b in range(1, 7)]}]}
+    prev = {"previews": [{"race_stadium_number": 2, "race_number": 1, "race_wind": 3,
+                          "boats": [{"racer_boat_number": b, "racer_course_number": None if b == 6 else b,
+                                     "racer_exhibition_time": 0 if b == 6 else 6.8, "racer_start_timing": 0.1}
+                                    for b in range(1, 7)]}]}
+    (pg, ex), = N.records_from_open(prog, prev)
+    assert [r["absent"] for r in pg.racers] == [False] * 5 + [True]
+    assert pg.racers[1]["weight"] is None
+    assert ex.boats[5]["ex_time"] is None and ex.has_exhibition and ex.weather["pv_wind"] == 3
+    (pg2, ex2), = N.records_from_open(prog, None)
+    assert ex2 is None and not any(r["absent"] for r in pg2.racers)
