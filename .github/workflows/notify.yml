@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "*/20 22,23,0-12 * * *"   # UTC 22:00〜12:40 = 日本時間 7:00〜21:40
   workflow_dispatch:
+    inputs:
+      test:
+        description: "LINE にテストのメッセージを1通送るだけ"
+        type: boolean
+        default: false
 concurrency:
   group: notify
   cancel-in-progress: false
@@ -27,7 +32,7 @@ jobs:
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
-        run: python -m boatrace_ai.notify run
+        run: python -m boatrace_ai.notify ${{ inputs.test && 'test' || 'run' }}
       - name: commit
         run: |
           bash scripts/commit_data.sh "chore: notify" data/notify

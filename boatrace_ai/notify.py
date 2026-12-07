@@ -199,10 +199,14 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run"])
+    ap.add_argument("cmd", choices=["run", "test"], help="test：LINE にテストのメッセージを1通送る")
     ap.add_argument("--dry-run", action="store_true", help="LINE に送らず、記録もしない")
     ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
     a = ap.parse_args(argv)
+    if a.cmd == "test":
+        ok = send_line("【テスト送信です】ボートレースAIの通知がLINEに届くか確かめるメッセージです。\n" + APP_URL)
+        print("送れました" if ok else "送れませんでした")
+        return 0 if ok else 1
     now = dt.datetime.fromisoformat(a.now).replace(tzinfo=JST) if a.now else None
     print(run(now, dry_run=a.dry_run))
 
