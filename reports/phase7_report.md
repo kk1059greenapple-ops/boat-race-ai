@@ -50,4 +50,4 @@
 - 途中で Mac がスリープしたり電源が切れたりしても、取れた分は保存してある。次に起きた時に続きから取る。
 - 1日分取り終わるごとに GitHub に送る。
 - 連続5回エラーで止まったら、12時間は取りに行かない。
-- 過去1年分は `config/settings.json` の `original_collect.backfill.enabled` を `true` にすると始まる。**今は `false`（持ち主の OK 待ち）**。
+- 過去1年分は `config/settings.json` の `original_collect.backfill.enabled` を `true` にすると始まる。2026-12-07 に持ち主の OK をもらい、`true` にして集め始めた。
