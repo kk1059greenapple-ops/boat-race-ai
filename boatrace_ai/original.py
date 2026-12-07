@@ -11,6 +11,8 @@
   その日のレースは 23:00 以降に取る（全レースが終わっているため）。それまでは前の日までの分。
 - 1レース1ページ（直前情報・オリジナル展示のページ）。1本ずつ・2秒以上あける。429/503 は待つ。連続5回エラーで止める。
 - 1日分取り終わるごとに、data/nightly/YYYY/YYYYMMDD/original.json.gz と original.parquet を GitHub に送る。
+- --recent-only：開始日〜今日の分だけ取り、続けて boaters の結果・確定オッズ（results_boaters）も取る。
+  23:00 の回はこのあと nightly で成績を出し、そのあと過去1年分を取る（original.yml。2026-12-08 持ち主の指示）。
 
 使い方:  python -m boatrace_ai.original [--minutes N] [--force]（--minutes：N 分たったら区切る。--force：時間帯に関係なく取る。試し用）
 """
@@ -30,6 +32,7 @@ import pandas as pd
 import requests
 
 from . import fetch
+from . import results_boaters as RBS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NIGHTLY = os.environ.get("BOATRACE_NIGHTLY_DIR", os.path.join(ROOT, "data", "nightly"))
@@ -65,7 +68,7 @@ def start_date() -> dt.date:
     return dt.date.fromisoformat(_settings()["start_date"])
 
 
-def target_dates(now: dt.datetime) -> list[str]:
+def target_dates(now: dt.datetime, backfill: bool = True) -> list[str]:
     """取る日の順番：開始日から今日（23:00 前は昨日）までを古い順 → 過去1年分（フェーズ7）を新しい日から古い日へ。
     過去1年分は settings の backfill.enabled が true の時だけ（持ち主の OK をもらってから true にする）。"""
     end = now.date() if now.hour >= WINDOW_START else now.date() - dt.timedelta(days=1)
@@ -74,7 +77,7 @@ def target_dates(now: dt.datetime) -> list[str]:
         out.append(d.isoformat())
         d += dt.timedelta(days=1)
     bf = _settings().get("backfill", {})
-    if bf.get("enabled"):
+    if backfill and bf.get("enabled"):
         d, first = dt.date.fromisoformat(bf["to"]), dt.date.fromisoformat(bf["from"])
         while d >= first:
             if d.isoformat() not in out:
@@ -176,17 +179,45 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", ROOT, *args], check=check, capture_output=True, text=True)
 
 
-def push_day(date: str) -> None:
-    files = [p for p in (_path(date), os.path.join(day_dir(date), "original.parquet")) if os.path.exists(p)]
+def push_day(date: str, what: str = "original") -> None:
+    if what == "results":
+        files, msg = [RBS.path(date)], f"data: 結果・確定オッズ（boaters） {date}"
+    else:
+        files, msg = [_path(date), os.path.join(day_dir(date), "original.parquet")], f"data: オリジナル展示 {date}"
+    files = [p for p in files if os.path.exists(p)]
+    if not files:
+        return
     git("add", "--", *files)
     if git("diff", "--cached", "--quiet", check=False).returncode == 0:
         return
-    git("commit", "-q", "-m", f"data: オリジナル展示 {date}")
+    git("commit", "-q", "-m", msg)
     for _ in range(5):
         if git("pull", "-q", "--rebase", "origin", "main", check=False).returncode == 0 and \
                 git("push", "-q", "origin", "HEAD:main", check=False).returncode == 0:
             return
     log.error("%s: GitHub に送れませんでした（次回また送ります）", date)
+
+
+def results_dates(now: dt.datetime, only: str | None = None) -> list[str]:
+    """boaters から結果・確定オッズを取る日：まだ答え合わせ（nightly）していない、開始日から今日（23:00 前は昨日）まで。"""
+    dates = [only] if only else target_dates(now, backfill=False)
+    return [d for d in dates if not os.path.exists(os.path.join(day_dir(d), "status.json"))
+            and not RBS.load(d).get("complete")]
+
+
+def collect_results(now: dt.datetime, force: bool, only: str | None, push: bool) -> None:
+    for date in results_dates(now, only):
+        races = race_list(date)
+        if races is None:
+            continue
+        log.info("%s: 結果・確定オッズを取ります", date)
+        raw = RBS.collect_day(date, races, lambda: force or in_window(dt.datetime.now(JST)))
+        n = sum(v.get("status") == "ok" for v in raw["races"].values())
+        log.info("%s: 結果 %d レース%s", date, n, "（そろいました）" if raw["complete"] else "（まだのレースがあります）")
+        if push:
+            push_day(date, "results")
+        if not raw["complete"] and not force and not in_window(dt.datetime.now(JST)):
+            raise OutOfWindow
 
 
 def main(argv=None) -> None:
@@ -197,6 +228,8 @@ def main(argv=None) -> None:
     ap.add_argument("--date", help="この日だけ取る（試し用）")
     ap.add_argument("--limit", type=int, help="取るレース数の上限（試し用）")
     ap.add_argument("--minutes", type=int, help="この分数たったら区切る（GitHub Actions の時間の上限に合わせる）")
+    ap.add_argument("--recent-only", action="store_true",
+                    help="開始日〜今日の分（オリジナル展示と、boaters の結果・確定オッズ）だけ取る。過去1年分は取らない")
     a = ap.parse_args(argv)
     now = dt.datetime.now(JST)
     global DEADLINE
@@ -221,8 +254,8 @@ def main(argv=None) -> None:
         tried: set[str] = set()
         while True:
             # 1日取るごとに順番を見直す（過去1年分を取っている途中でも、23:00 を過ぎたらその日の分を先に取る）
-            todo = [d for d in ([a.date] if a.date else target_dates(dt.datetime.now(JST)))
-                    if d not in tried and not load(d).get("complete")]
+            dates = [a.date] if a.date else target_dates(dt.datetime.now(JST), backfill=not a.recent_only)
+            todo = [d for d in dates if d not in tried and not load(d).get("complete")]
             if not todo:
                 break
             date = current = todo[0]
@@ -233,6 +266,9 @@ def main(argv=None) -> None:
             log.info("%s: %s", date, "そろいました" if raw["complete"] else "まだ取れていないレースがあります")
             if not a.no_push:
                 push_day(date)
+        # その日の分のオリジナル展示を取り終えたら、結果・確定オッズを取る（このあと nightly が答え合わせする）
+        if a.recent_only or a.date:
+            collect_results(dt.datetime.now(JST), a.force, a.date, not a.no_push)
     except OutOfWindow:
         log.info("取る時間帯を過ぎたので止めます（次回、続きから取ります）")
     except fetch.FetchStopped as e:

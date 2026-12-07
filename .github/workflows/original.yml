@@ -1,6 +1,10 @@
-# 夜 23:00〜翌 7:00（日本時間）：オリジナル展示を boaters から取って GitHub に保存する（2026-12-08 持ち主の指示。前は持ち主の Mac）。
-# まだ取っていない日（その日 → 前の日まで → 過去1年分）を順に取る。1本ずつ・2秒以上あける。1日分取るごとに保存する。
+# 夜 23:00〜翌 7:00（日本時間）：boaters からその日の分を取り、成績を出し、そのあと過去の分を取る（2026-12-08 持ち主の指示）。
+#   1. その日のオリジナル展示・直前情報と、結果・払戻・3連単の確定オッズを boaters から取る（original --recent-only）
+#   2. 成績（予想と答え合わせ。nightly）を出して GitHub に保存する → 毎晩 23 時台に成績が出る
+#   3. 残りの時間で、過去1年分のオリジナル展示を取る
+# boaters へは1本ずつ・2秒以上あける。通知（notify）と同じ concurrency の組にして、同時に2本にならないようにしている。
 # GitHub の1回の実行は最長6時間なので、23:00 と 3:00 の2回に分け、それぞれ230分で区切る（7:00 になったら止まる）。
+# 3:00 の回も 1・2 をやるので、23 時台にそろわなかった日はそこでやり直す。
 name: original
 on:
   schedule:
@@ -9,18 +13,23 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: "この日だけ取る（例 2026-12-07。空なら普段どおり）"
+        description: "この日の分だけ取って成績を出す（例 2026-12-07。空なら普段どおり）"
         required: false
         default: ""
       limit:
-        description: "取るレース数の上限（試し用。空なら全部）"
+        description: "オリジナル展示を取るレース数の上限（試し用。空なら全部）"
         required: false
         default: ""
 concurrency:
-  group: original
+  group: boaters
   cancel-in-progress: false
 permissions:
   contents: write
+env:
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -31,17 +40,27 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements.txt
-      - name: collect original exhibition
+      - run: |
+          pip install -r requirements.txt
+          echo "START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - name: today's original exhibition and results (boaters)
         env:
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           IN_DATE: ${{ inputs.date }}
           IN_LIMIT: ${{ inputs.limit }}
         run: |
-          args=(--minutes 230)
+          args=(--recent-only --minutes 120)
           if [ -n "$IN_DATE" ]; then args+=(--force --date "$IN_DATE"); fi
           if [ -n "$IN_LIMIT" ]; then args+=(--limit "$IN_LIMIT"); fi
           python -m boatrace_ai.original "${args[@]}"
+      - name: results (predict and settle)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git pull -q --rebase origin main
+          python -m boatrace_ai.nightly run
+          bash scripts/commit_data.sh "chore: nightly" data/nightly models/history_snapshot.pkl models/stadium_ex_daily.json models/stadium_ex_mean.json
+      - name: past original exhibition (backfill)
+        if: ${{ inputs.date == '' || inputs.date == null }}
+        run: |
+          left=$(( 230 - ( $(date +%s) - START_EPOCH ) / 60 ))
+          if [ "$left" -gt 5 ]; then python -m boatrace_ai.original --minutes "$left"; fi

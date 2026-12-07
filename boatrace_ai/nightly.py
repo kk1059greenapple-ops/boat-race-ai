@@ -1,10 +1,12 @@
-"""毎晩の自動処理（指示書 第8章）。GitHub Actions で毎朝動かす。boaters には行かない。
+"""毎晩の自動処理（指示書 第8章）。毎晩 23 時台に GitHub Actions（original の流れの中）で動かす。
 
-boaters は GitHub Actions（クラウドのサーバー）からのアクセスを 403 で断るため（2026-12-07 に確認）、
-クラウドでは GitHub 上の公開データだけを使う：
-  - Boatrace Open API：出走表・直前情報（展示タイム・スタート展示・展示進入・チルト・気象）・結果（着順・本番の進入・決まり手・払戻）
+その日の分は、boaters から取ったデータで答え合わせする（2026-12-08 持ち主の指示：成績は毎晩 23 時台に）：
+  - 結果・払戻・3連単の確定オッズ：boatrace_ai.results_boaters（results_boaters.json.gz）
+  - オリジナル展示と直前情報：boatrace_ai.original（original.json.gz）
+  - 出走表：Boatrace Open API（朝には出ている）
+boaters の分がそろわなかった日は、前と同じく GitHub 上の公開データで答え合わせする：
+  - Boatrace Open API：出走表・直前情報・結果（着順・本番の進入・決まり手・払戻）
   - turnmark：3連単の確定オッズ（当たりの目のオッズ×100 が払戻と 98.3% のレースで一致＝締切時点のオッズ）
-オリジナル展示は、持ち主の Mac が起きている時に boaters から取る（boatrace_ai.original）。
 
   run：まだ答え合わせしていない日を古い順に、
        1. AIの予想（展示の進入・その日より前の過去成績で）と、第9章の6パターンの買い目（1レース1万円の振り分け）を記録
@@ -22,7 +24,8 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
   results.parquet        1行＝1艇（着順・本番の進入・ST）
   results_races.parquet  1行＝1レース（決まり手・3連単の払戻・結果時の気象）
   status.json            件数とうまくいかなかったこと
-  original.json.gz / original.parquet  オリジナル展示（Mac が書く。boatrace_ai.original）
+  original.json.gz / original.parquet  オリジナル展示（boatrace_ai.original）
+  results_boaters.json.gz  boaters の結果・払戻・確定オッズ（boatrace_ai.results_boaters）
 """
 from __future__ import annotations
 
@@ -42,6 +45,7 @@ from . import fetch
 from . import manshu_odds as MO
 from . import predict as P
 from . import recommend as RC
+from . import results_boaters as RBS
 from .betting import allocate_equal_payout, synthetic_odds
 from .dataset import KEY
 from .features import history_tables
@@ -193,6 +197,11 @@ def records_from_open(programs: dict, previews: dict | None) -> list[tuple]:
                                   original_status="", original_items=[])
         out.append((pg, ex))
     return out
+
+
+def _original_raw(date: str) -> dict:
+    with gzip.open(os.path.join(day_dir(date), "original.json.gz"), "rt", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def original_for_day(date: str) -> dict | None:
@@ -449,19 +458,32 @@ def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
     n_prog = len({(x["race_stadium_number"], x["race_number"]) for x in prog["programs"]})
     n_res = len({(x["race_stadium_number"], x["race_number"]) for x in (res or {}).get("results", [])
                  if any(b.get("racer_place_number") for b in x["boats"])})
-    final = n_res >= n_prog or results_final(date)
-    odds = turnmark_odds(date)
+    # boaters から取った結果・確定オッズ（毎晩 23 時台。2026-12-08 持ち主の指示）がそろっていれば、そちらを使う
+    bo = RBS.load_complete(date)
+    if bo is not None:
+        res = RBS.to_open_results(bo, date)
+        n_res = len({(x["race_stadium_number"], x["race_number"]) for x in res["results"]
+                     if any(b.get("racer_place_number") for b in x["boats"])})
+        final, odds = True, RBS.odds_map(bo)
+    else:
+        final = n_res >= n_prog or results_final(date)
+        odds = turnmark_odds(date)
     if (not final or odds is None) and age < GIVE_UP_DAYS:
         log.info("%s: まだそろっていません（結果 %d/%d、最終版=%s、オッズ=%s）。次回にやり直します",
                  date, n_res, n_prog, final, odds is not None)
         return False
     original = original_for_day(date)
     if original is None and assets.original_adjust and age < GIVE_UP_DAYS:
-        log.info("%s: オリジナル展示（Mac が取る）がまだそろっていません。次回にやり直します", date)
+        log.info("%s: オリジナル展示がまだそろっていません。次回にやり直します", date)
         return False
+    # 当日の夜は Open API の直前情報がまだ全部そろっていないので、オリジナル展示と一緒に取った直前情報を使う
+    n_prev = len({(x["race_stadium_number"], x["race_number"]) for x in (prev or {}).get("previews", [])})
+    if n_prev < n_prog and original is not None:
+        prev = RBS.previews_from_original(_original_raw(date), date)
     status = {"date": date, "processed_at": dt.datetime.now(JST).isoformat(timespec="seconds"),
               "races_in_program": n_prog, "races_with_result": n_res, "results_final": bool(final),
-              "odds_races": len(odds or {}), "original": original is not None}
+              "odds_races": len(odds or {}), "original": original is not None,
+              "source": "boaters" if bo is not None else "open_api+turnmark"}
     status.update(predict_day(date, add_original(records_from_open(prog, prev), original), odds, assets))
     RR, RB = results_frame(res, date) if res else (pd.DataFrame(columns=KEY + ["technique", "trifecta"]),
                                                   pd.DataFrame(columns=KEY + ["boat", "place_raw"]))
@@ -481,12 +503,23 @@ def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
     return True
 
 
+TODAY_FROM_HOUR = 23    # この時刻を過ぎたら、その日の分も処理する（毎晩 23 時台に成績を出す。2026-12-08 持ち主の指示）
+
+
+def last_day(now: dt.datetime) -> dt.date:
+    return now.date() if now.hour >= TODAY_FROM_HOUR else now.date() - dt.timedelta(days=1)
+
+
 def run(today: dt.date | None = None) -> list[str]:
-    today = today or today_jst()
+    if today is None:
+        now = dt.datetime.now(JST)
+        today, last = now.date(), last_day(now)
+    else:
+        last = today - dt.timedelta(days=1)
     assets = P.load_assets()
     done = []
     d = pd.Timestamp(assets.snapshot["last_date"]) + pd.Timedelta(days=1)
-    while d.date() < today:
+    while d.date() <= last:
         date = d.date().isoformat()
         if not process_day(date, today, assets):
             break
