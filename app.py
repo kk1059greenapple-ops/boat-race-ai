@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from boatrace_ai import fetch, predict as P, recommend as RC
-from boatrace_ai.boat_colors import combo_html
+from boatrace_ai.boat_colors import badge, combo_html
 from boatrace_ai import manshu_odds as MO
 from boatrace_ai.codes import STADIUMS, WIND_DIRECTION
 from boatrace_ai.race_state import RaceState
@@ -363,6 +363,23 @@ if res:
             st.markdown(set_html(s), unsafe_allow_html=True)
     if any(r.p < RC.SMALL_PROB for s in sets for _, r in s.rows.iterrows()):
         st.markdown("<div class='small'>（目安）…確率がとても小さい目は、少しのズレで適正オッズが大きく変わります。</div>", unsafe_allow_html=True)
+
+# ------------------------------------------------------------------ 4-5. 各艇の1着率・3連対率（AI）
+if res:
+    bp = RC.boat_probs(res["pred"].combos)
+    nm_of = {r["boat"]: (r["racer_name"], r.get("class_raw")) for r in rd.program.racers} if rd.program else {}
+    rk_w = bp.win.rank(ascending=False, method="min").astype(int).tolist()
+    rk_t = bp.top3.rank(ascending=False, method="min").astype(int).tolist()
+    trs = "".join(
+        f"<tr><td>{badge(r.boat)} {html.escape(nm_of.get(r.boat, ('', ''))[0] or '')}"
+        f"<span class='small'> {nm_of.get(r.boat, ('', ''))[1] or ''}</span></td>"
+        f"<td class='num'>{pct(r.win)}<span class='small'>({rk_w[i]})</span></td>"
+        f"<td class='num'>{pct(r.top3)}<span class='small'>({rk_t[i]})</span></td></tr>"
+        for i, r in enumerate(bp.itertuples()))
+    st.markdown("#### 各艇の1着率・3連対率")
+    st.markdown("<table class='t'><tr><th>艇・選手</th><th class='num'>1着率</th><th class='num'>3連対率</th></tr>" + trs + "</table>"
+                "<div class='small'>AIの予想（オッズは使っていない）から出した、このレースで1着になる確率と3着以内に入る確率。（ ）内は順位。</div>",
+                unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ 5. 気象と展示
 if rd.exhibition:

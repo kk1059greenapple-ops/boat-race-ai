@@ -108,3 +108,12 @@ def popular_favorite(odds: dict) -> int | None:
             h = int(c.split("-")[0])
             s[h] = s.get(h, 0) + 1 / o
     return max(s, key=s.get) if s else None
+
+
+def boat_probs(combos: pd.DataFrame) -> pd.DataFrame:
+    """120通り（b1,b2,b3,p）から、艇ごとの1着率と3連対率（3着以内に入る確率）。欠場の艇は入らない。"""
+    rows = []
+    for b in sorted(set(combos.b1) | set(combos.b2) | set(combos.b3)):
+        rows.append({"boat": int(b), "win": float(combos.p[combos.b1 == b].sum()),
+                     "top3": float(combos.p[(combos.b1 == b) | (combos.b2 == b) | (combos.b3 == b)].sum())})
+    return pd.DataFrame(rows, columns=["boat", "win", "top3"])

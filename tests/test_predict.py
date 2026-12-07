@@ -53,3 +53,16 @@ def test_no_odds_in_features():
     from boatrace_ai.model import SECOND_FEATURES, THIRD_FEATURES, Q_FEATURES
     for f in FEATURES + SECOND_FEATURES + THIRD_FEATURES + Q_FEATURES:
         assert not any(w in f for w in ("odds", "payout", "popular", "ninki"))
+
+
+def test_boat_probs_win_and_top3():
+    import itertools
+    import pandas as pd
+    from boatrace_ai import recommend as RC
+    C = pd.DataFrame([dict(b1=a, b2=b, b3=c, p=1 / 120) for a, b, c in itertools.permutations(range(1, 7), 3)])
+    bp = RC.boat_probs(C)
+    assert list(bp.boat) == [1, 2, 3, 4, 5, 6]
+    assert abs(bp.win.sum() - 1) < 1e-9 and abs(bp.top3.sum() - 3) < 1e-9
+    C5 = C[(C.b1 != 6) & (C.b2 != 6) & (C.b3 != 6)].copy()
+    C5["p"] = 1 / len(C5)
+    assert 6 not in set(RC.boat_probs(C5).boat)    # 欠場の艇は出さない
