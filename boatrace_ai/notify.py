@@ -9,6 +9,7 @@
   無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
 - 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
+  万舟確率特化が MANSHU_MIN（20%）以上のレースも同じように知らせる（同日の指示）。条件Bは20%以上が前提なので、1レース1通にまとめる。
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ MIN_LEFT = 3           # 締切まで3分を切ったレースは見ない
 COND_P = 0.60
 COND_SYN = 1.5
 POINTS = (6, 10)
+MANSHU_MIN = 0.20     # 万舟確率特化（オッズ込み）がこれ以上なら知らせる
 NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
 APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
 LINE_PUSH = "https://api.line.me/v2/bot/message/push"
@@ -118,28 +120,35 @@ def message(pg, ex, closed: dt.datetime | None, hits: list[dict], odds_at: dt.da
     return "\n".join(lines)
 
 
-def manshu_conditions(pg, ex, pr, d) -> list[str]:
-    """万舟確率特化（オッズ込み）で、当てはまる条件（"A"・"B"）。モデルが無い・材料が足りない時は []。"""
+def manshu_conditions(pg, ex, pr, d) -> tuple[float | None, list[str]]:
+    """万舟確率特化（オッズ込み）と、当てはまる条件（"A"・"B"）。モデルが無い・材料が足りない時は (None, [])。"""
     global _MO_MODEL
     if _MO_MODEL is None:
         _MO_MODEL = MO.load() or False
     model = _MO_MODEL
     if not model:
-        return []
+        return None, []
     w = getattr(ex, "weather", None) or {}
     f = MO.race_features(d.b1.values, d.p.values, d.odds.astype(float).values, pr.manshu, pg.stadium, pg.race_number,
                          getattr(pg, "grade", None), w.get("pv_wind"), w.get("pv_wave"))
     mo = MO.predict(model, f)
     if mo is None:
-        return []
+        return None, []
     f["mo"] = mo
-    return MO.matched_conditions(f)
+    return mo, MO.matched_conditions(f)
 
 
-def manshu_message(pg, closed: dt.datetime | None, conds: list[str]) -> str:
+def manshu_hit(mo: float | None, conds: list[str]) -> bool:
+    return bool(conds) or (mo is not None and mo >= MANSHU_MIN)
+
+
+def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str]) -> str:
     name = STADIUMS.get(pg.stadium, (str(pg.stadium),))[0]
-    return (f"【万舟の条件{'・'.join(conds)}】{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")
-            + "\n" + APP_URL)
+    head = f"【万舟特化 {100 * mo:.0f}%】" if mo is not None else "【万舟】"
+    lines = [head + f"{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")]
+    if conds:
+        lines.append(f"万舟の条件{'・'.join(conds)}にも当てはまります")
+    return "\n".join(lines + [APP_URL])
 
 
 def send_line(text: str) -> bool:
@@ -212,15 +221,15 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         pr = P.predict(assets, pg, ex, P.default_entry(pg, ex))
         d = RC.with_odds(pr.combos, odds)
         if key not in st["sent_manshu"]:
-            conds = manshu_conditions(pg, ex, pr, d)
-            log.info("%s：万舟の条件 %s", key, "・".join(conds) or "なし")
-            if conds:
-                text = manshu_message(pg, _closed(pg, date), conds)
+            mo, conds = manshu_conditions(pg, ex, pr, d)
+            log.info("%s：万舟特化 %s・条件 %s", key, "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
+            if manshu_hit(mo, conds):
+                text = manshu_message(pg, _closed(pg, date), mo, conds)
                 ok = send_line(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
                     sent += 1
                 if not dry_run:
-                    st["sent_manshu"][key] = {"at": now.isoformat(timespec="minutes"), "conds": conds, "line": ok}
+                    st["sent_manshu"][key] = {"at": now.isoformat(timespec="minutes"), "mo": mo, "conds": conds, "line": ok}
                     changed = True
         if key in st["sent"]:
             continue

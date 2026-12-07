@@ -70,6 +70,13 @@ def test_send_line_without_settings_does_not_send(monkeypatch, capsys):
 
 def test_manshu_message_is_place_and_race_only():
     pg = _pg(11, 9, None)
-    t = NT.manshu_message(pg, dt.datetime(2026, 12, 8, 15, 5, tzinfo=JST), ["A", "B"])
-    assert t.splitlines()[0] == "【万舟の条件A・B】びわこ 9R（締切 15:05）"
+    t = NT.manshu_message(pg, dt.datetime(2026, 12, 8, 15, 5, tzinfo=JST), 0.27, ["A", "B"])
+    assert t.splitlines()[0] == "【万舟特化 27%】びわこ 9R（締切 15:05）"
+    assert t.splitlines()[1] == "万舟の条件A・Bにも当てはまります"
     assert "-" not in t.splitlines()[0]          # 買い目は載せない
+    assert NT.manshu_message(pg, None, 0.21, []).splitlines()[1].startswith("http")
+
+
+def test_manshu_hit():
+    assert NT.manshu_hit(0.20, []) and NT.manshu_hit(0.10, ["A"])
+    assert not NT.manshu_hit(0.19, []) and not NT.manshu_hit(None, [])
