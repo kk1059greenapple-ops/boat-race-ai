@@ -9,5 +9,5 @@ data/raw/
 # 整えたデータは scripts/fetch_history.sh と python -m boatrace_ai.ingest で再生成できる
 data/processed/*.parquet
 data/features/
-models/*.pkl
+models/phase3_calibration.pkl
 tests/fixtures/*.html

@@ -63,8 +63,12 @@ def race_kind(sub: str | None) -> int:
 def _asof(table: pd.DataFrame, keys: list[str], value_cols: list[str], query: pd.DataFrame) -> pd.DataFrame:
     """table（keys+race_date ごとの当日分の合計）を累積し、query の各行に「前日まで」の累積を付ける。"""
     t = table.sort_values("race_date").copy()
+    t[keys] = t[keys].astype("float64")
+    t["race_date"] = t.race_date.astype("datetime64[ns]")
     t[value_cols] = t.groupby(keys)[value_cols].cumsum()
     q = query[keys + ["race_date"]].copy()
+    q[keys] = q[keys].astype("float64")
+    q["race_date"] = q.race_date.astype("datetime64[ns]")
     q["_i"] = np.arange(len(q))
     q = q.sort_values("race_date")
     m = pd.merge_asof(q, t, on="race_date", by=keys, allow_exact_matches=False)
@@ -128,7 +132,8 @@ def add_history_features(B: pd.DataFrame, tabs: dict[str, pd.DataFrame], course_
 
 
 # ------------------------------------------------------------------ レース内の比較
-def add_race_features(B: pd.DataFrame, R: pd.DataFrame) -> pd.DataFrame:
+def add_race_features(B: pd.DataFrame, R: pd.DataFrame, stadium_ex_mean: dict | None = None) -> pd.DataFrame:
+    """stadium_ex_mean: {場番号: 最近の平均展示タイム}。画面で1レースだけ計算する時に使う（無ければ同じ場・同じ月の平均）。"""
     rcols = KEY + ["pv_wind", "pv_wind_dir", "pv_wave", "pv_weather", "pv_temp", "pv_water_temp",
                    "grade", "subtitle", "title", "distance"]
     B = B.drop(columns=[c for c in rcols if c not in KEY and c in B.columns]).merge(R[rcols], on=KEY, how="left")
@@ -155,7 +160,10 @@ def add_race_features(B: pd.DataFrame, R: pd.DataFrame) -> pd.DataFrame:
         return pd.Series(out, index=s.index)
     B["ex_time_lead"] = g.ex_time.transform(_lead)
     ym = B.race_date.dt.to_period("M")
-    B["ex_time_dev_stadium"] = B.ex_time - B.groupby([B.stadium, ym]).ex_time.transform("mean")
+    if stadium_ex_mean is not None:
+        B["ex_time_dev_stadium"] = B.ex_time - B.stadium.map(stadium_ex_mean)
+    else:
+        B["ex_time_dev_stadium"] = B.ex_time - B.groupby([B.stadium, ym]).ex_time.transform("mean")
 
     B["ex_st_abs"] = B.ex_st.abs()
     B["ex_st_flying"] = (B.ex_st < 0).astype(float).where(B.ex_st.notna())
@@ -179,11 +187,14 @@ def add_race_features(B: pd.DataFrame, R: pd.DataFrame) -> pd.DataFrame:
     return B
 
 
-def build(B: pd.DataFrame, R: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
-    """B: 予想したい艇（entry_course 入り）、R: レース情報、history: 過去の結果（B と同じ形）"""
-    tabs = history_tables(history)
+def build(B: pd.DataFrame, R: pd.DataFrame, history: pd.DataFrame | None = None, tabs: dict | None = None,
+          stadium_ex_mean: dict | None = None) -> pd.DataFrame:
+    """B: 予想したい艇（entry_course 入り）、R: レース情報、history: 過去の結果（B と同じ形）。
+    tabs を渡すと history の代わりにそれを使う（画面用のスナップショット）。"""
+    if tabs is None:
+        tabs = history_tables(history)
     B = add_history_features(B, tabs)
-    B = add_race_features(B, R)
+    B = add_race_features(B, R, stadium_ex_mean)
     for c in CATEGORICAL:
         B[c] = B[c].fillna(-1).astype(int)
     return B

@@ -1,0 +1,53 @@
+"""予想のテスト：120通りの合計が1、進入コースを変えると計算が変わる、2着・3着が1着によって変わる。"""
+import os
+
+import numpy as np
+import pytest
+
+from boatrace_ai import fetch, predict as P
+
+FIX = os.path.join(os.path.dirname(__file__), "fixtures")
+if not os.path.exists(os.path.join(FIX, "toda_20261206_1R_race-detail.html")):
+    pytest.skip("tests/fixtures の取得済みページが無いため飛ばします", allow_module_level=True)
+
+
+@pytest.fixture(scope="module")
+def race():
+    st = lambda n: fetch.apollo_state(open(os.path.join(FIX, n), encoding="utf-8").read())  # noqa: E731
+    pg = fetch.parse_program(st("toda_20261206_1R_race-detail.html"), "2026-12-06", 2, 1)
+    ex = fetch.parse_exhibition(st("toda_20261206_1R_original-tenji.html"), "2026-12-06", 2, 1)
+    return P.load_assets(), pg, ex
+
+
+def test_sum_to_one_and_120(race):
+    a, pg, ex = race
+    pr = P.predict(a, pg, ex, P.default_entry(pg, ex))
+    assert len(pr.combos) == 120 and abs(pr.combos.p.sum() - 1) < 1e-9
+    assert 0 < pr.manshu < 1
+
+
+def test_entry_change_recalculates(race):
+    a, pg, ex = race
+    e = P.default_entry(pg, ex)
+    base = P.predict(a, pg, ex, e)
+    e2 = dict(e)
+    e2[1], e2[4] = 4, 1
+    moved = P.predict(a, pg, ex, e2)
+    assert moved.win[4] > base.win[4] + 0.1 and moved.win[1] < base.win[1]
+
+
+def test_second_depends_on_winner(race):
+    a, pg, ex = race
+    c = P.predict(a, pg, ex, P.default_entry(pg, ex)).combos
+    # 1着が2号艇の時と3号艇の時で、1号艇が2着に来る条件付き確率が違う
+    def cond(w):
+        x = c[c.b1 == w]
+        return x[x.b2 == 1].p.sum() / x.p.sum()
+    assert not np.isclose(cond(2), cond(3), atol=0.01)
+
+
+def test_no_odds_in_features():
+    from boatrace_ai.features import FEATURES
+    from boatrace_ai.model import SECOND_FEATURES, THIRD_FEATURES, Q_FEATURES
+    for f in FEATURES + SECOND_FEATURES + THIRD_FEATURES + Q_FEATURES:
+        assert not any(w in f for w in ("odds", "payout", "popular", "ninki"))
