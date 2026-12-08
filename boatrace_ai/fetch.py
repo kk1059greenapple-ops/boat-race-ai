@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -29,7 +30,9 @@ from .codes import STADIUMS, WEATHER
 
 BASE = "https://boaters-boatrace.com/race"
 USER_AGENT = "boat-race-ai/0.1 (personal non-commercial research; max 1 request per 2 seconds)"
-MIN_INTERVAL = 2.0
+# 2秒は最低限。BOATRACE_MIN_INTERVAL でもっと長くできる（短くはできない）。
+# 過去分のまとめ取りは 5秒・その日の分は 3秒あける（2026-12-08 持ち主の指示「負担をかけない程度に」。runner が指定）
+MIN_INTERVAL = max(2.0, float(os.environ.get("BOATRACE_MIN_INTERVAL") or 2.0))
 MAX_CONSECUTIVE_ERRORS = 5
 
 log = logging.getLogger("boatrace_ai.fetch")

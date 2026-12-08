@@ -1,0 +1,30 @@
+# LINE に1通送るだけ。Mac で動く runner（boatrace_ai/runner.py）が通知を見つけた時に起動する。
+# トークンと送り先は Secrets にだけ置き、Mac には置かない（2026-12-08）。
+name: line
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "送る文"
+        required: true
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: send
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          TEXT: ${{ inputs.text }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          body = json.dumps({"to": os.environ["LINE_USER_ID"],
+                             "messages": [{"type": "text", "text": os.environ["TEXT"][:4900]}]}).encode()
+          req = urllib.request.Request("https://api.line.me/v2/bot/message/push", data=body, headers={
+              "Authorization": "Bearer " + os.environ["LINE_CHANNEL_ACCESS_TOKEN"], "Content-Type": "application/json"})
+          print(urllib.request.urlopen(req, timeout=20).status)
+          PY

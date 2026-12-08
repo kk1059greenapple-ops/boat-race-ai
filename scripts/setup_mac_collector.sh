@@ -1,8 +1,11 @@
 #!/bin/bash
-# Mac で「オリジナル展示を自動で取る係」を設定する（boatrace_ai/original.py）。
+# Mac で「1日中動く係」（boatrace_ai/runner.py）を設定する（2026-12-08：boaters が GitHub Actions を断るため）。
+# - 7:00〜21:40 の20分ごとに通知の見回り／23:00〜7:00 にその日の分を取って成績を出す／残りの時間は過去1年分のオリジナル展示
+#   boaters へは1本ずつ。過去分は5秒・その日の分は3秒あける（負担をかけない程度に）
 # - 作業用のフォルダとは別に、~/Library/Application Support/boat-race-ai-collector にリポジトリを用意して動かす
-# - 30分ごとに起動し、まだ取っていない日があれば取って GitHub に送る（その日のレースは 23:00 以降）
-# - 取得している間だけ、Mac が自動でスリープしないようにする（caffeinate -i。ふたを閉じた時はスリープする）
+# - LINE は GitHub の line.yml に送ってもらう（Mac にトークンを置かない。gh コマンドのログインを使う）
+# - 動いている間は Mac が自動でスリープしないようにする（caffeinate -i。ふたを閉じた時はスリープする）
+# - 止まっても launchd が起こし直す（KeepAlive）
 # - ログ：~/Library/Logs/boat-race-ai/original.log
 # 止める時：bash scripts/setup_mac_collector.sh uninstall
 set -euo pipefail
@@ -34,7 +37,7 @@ if [ ! -x "$APP/venv/bin/python" ]; then
   "$PY" -m venv "$APP/venv"
 fi
 "$APP/venv/bin/pip" install -q --upgrade pip
-"$APP/venv/bin/pip" install -q "requests==2.34.2" "pandas==3.1.2" "pyarrow==26.0.1"
+"$APP/venv/bin/pip" install -q -r "$APP/repo/requirements.txt"
 
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,12 +51,18 @@ cat > "$PLIST" <<EOF
     <string>-i</string>
     <string>$APP/venv/bin/python</string>
     <string>-m</string>
-    <string>boatrace_ai.original</string>
+    <string>boatrace_ai.runner</string>
+    <string>--minutes</string>
+    <string>1440</string>
   </array>
   <key>WorkingDirectory</key><string>$APP/repo</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string></dict>
-  <key>StartInterval</key><integer>1800</integer>
+  <dict>
+    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    <key>LINE_VIA_GITHUB</key><string>1</string>
+  </dict>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>300</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$LOGDIR/original.log</string>
   <key>StandardErrorPath</key><string>$LOGDIR/original.log</string>
@@ -62,5 +71,5 @@ cat > "$PLIST" <<EOF
 EOF
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "設定しました：30分ごとに起動し、まだ取っていない日のオリジナル展示を取ります"
+echo "設定しました：1日中動く係（通知の見回り・その日の成績・過去1年分のオリジナル展示）を動かします"
 echo "ログ：$LOGDIR/original.log"

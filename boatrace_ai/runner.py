@@ -1,4 +1,8 @@
-"""1日中動く係（GitHub Actions の runner.yml から動かす。2026-12-08 持ち主の指示）。
+"""1日中動く係（2026-12-08 持ち主の指示）。
+
+boaters が GitHub Actions を断るようになった（2026-12-08 22:44）ので、持ち主の Mac の launchd で動かす
+（scripts/setup_mac_collector.sh）。Mac が起きている時だけ動く。LINE は Mac に秘密の値を置かず、
+GitHub の line.yml を起動して送る（LINE_VIA_GITHUB=1）。GitHub で動かす時は runner.yml。
 
 GitHub の時刻指定の実行は、遅れたり飛ばされたりする（2026-12-08、20分ごとの通知が1日1回しか動かなかった）。
 そこで1回起動したら中で時刻を見ながら次の順に続けて動き、終わる前に次の回を起動してつなぐ。
@@ -15,6 +19,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -24,7 +29,9 @@ NOTIFY_FIRST = (7, 0)       # 通知の見回り：最初
 NOTIFY_LAST = (21, 40)      # 通知の見回り：最後
 NOTIFY_EVERY = 20           # 分
 NIGHT_START, NIGHT_END = 23, 7
-GAP = 2.0                   # 1つ終えてから次を始めるまで（boaters へのリクエストの間隔を守る）
+GAP = 5.0                   # 1つ終えてから次を始めるまで（boaters へのリクエストの間隔を守る）
+BULK_INTERVAL = "5"         # 過去分のまとめ取り：1リクエストごとに5秒あける（負担をかけない程度に。2026-12-08 持ち主の指示）
+DAY_INTERVAL = "3"          # その日の分（オリジナル展示・結果・オッズ）：3秒
 
 log = logging.getLogger("boatrace_ai.runner")
 
@@ -58,15 +65,16 @@ def is_night(now: dt.datetime) -> bool:
     return now.hour >= NIGHT_START or now.hour < NIGHT_END
 
 
-def sh(*cmd: str) -> int:
+def sh(*cmd: str, interval: str | None = None) -> int:
     log.info("$ %s", " ".join(cmd))
-    r = subprocess.run(list(cmd))
+    env = dict(os.environ, BOATRACE_MIN_INTERVAL=interval) if interval else None
+    r = subprocess.run(list(cmd), env=env)
     time.sleep(GAP)
     return r.returncode
 
 
-def py(*args: str) -> int:
-    return sh(sys.executable, "-m", *args)
+def py(*args: str, interval: str | None = None) -> int:
+    return sh(sys.executable, "-m", *args, interval=interval)
 
 
 def commit(msg: str, *paths: str) -> None:
@@ -88,7 +96,7 @@ def run(minutes: int) -> None:
             commit("chore: notify", "data/notify")
             continue
         if is_night(now):
-            py("boatrace_ai.original", "--recent-only", "--minutes", str(int(left)))
+            py("boatrace_ai.original", "--recent-only", "--minutes", str(int(left)), interval=DAY_INTERVAL)
             sh("git", "pull", "-q", "--rebase", "origin", "main")
             py("boatrace_ai.nightly", "run")
             commit("chore: nightly", "data/nightly", "models/history_snapshot.pkl",
@@ -98,7 +106,7 @@ def run(minutes: int) -> None:
         m = int((until - now).total_seconds() // 60)
         if m >= 1:
             t0 = time.time()
-            py("boatrace_ai.original", "--anytime", "--minutes", str(m))
+            py("boatrace_ai.original", "--anytime", "--minutes", str(m), interval=BULK_INTERVAL)
             if time.time() - t0 < 60:       # 取るものが無かった → 次の区切りまで待つ
                 wait = min(30 * 60, max(0.0, (until - dt.datetime.now(JST)).total_seconds()))
                 log.info("取るものが無いので %d 分待ちます", wait // 60)

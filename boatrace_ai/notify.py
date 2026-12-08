@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import logging
 import os
+import subprocess
 import sys
 
 import requests
@@ -43,6 +44,7 @@ COND_SYN = 1.5
 POINTS = (6, 10)
 MANSHU_MIN = 0.20     # 万舟確率特化（オッズ込み）がこれ以上なら知らせる
 NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
+GITHUB_REPO = "kk1059greenapple-ops/boat-race-ai"
 APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
 LINE_PUSH = "https://api.line.me/v2/bot/message/push"
 
@@ -173,6 +175,13 @@ def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list
 
 def send_line(text: str) -> bool:
     token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
+    if (not token or not to) and os.environ.get("LINE_VIA_GITHUB") == "1":
+        # Mac で動く時：トークンを Mac に置かず、GitHub の line.yml（Secrets を持つ）に送ってもらう
+        r = subprocess.run(["gh", "workflow", "run", "line.yml", "--repo", GITHUB_REPO, "-f", f"text={text[:4900]}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            log.error("LINE の送信を GitHub に頼めませんでした：%s", r.stderr[:200])
+        return r.returncode == 0
     if not token or not to:
         print("（LINE の設定が無いので送らずに表示）\n" + text)
         return False
@@ -273,10 +282,13 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "test"], help="test：LINE にテストのメッセージを1通送る")
+    ap.add_argument("cmd", choices=["run", "test", "send"],
+                    help="test：LINE にテストのメッセージを1通送る／send：環境変数 TEXT をそのまま送る（line.yml が使う）")
     ap.add_argument("--dry-run", action="store_true", help="LINE に送らず、記録もしない")
     ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
     a = ap.parse_args(argv)
+    if a.cmd == "send":
+        return 0 if send_line(os.environ.get("TEXT", "")) else 1
     if a.cmd == "test":
         ok = send_line("【テスト送信です】ボートレースAIの通知の見本です（実際のレースではありません）。\n\n"
                        "▼ 万舟特化20%以上・条件A/Bの時\n【万舟特化 27%】びわこ 9R（締切 15:05）\n"
