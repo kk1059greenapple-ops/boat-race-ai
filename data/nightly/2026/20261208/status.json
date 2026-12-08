@@ -1,6 +1,6 @@
 {
  "date": "2026-12-08",
- "processed_at": "2026-12-09T00:44:22+09:00",
+ "processed_at": "2026-12-09T00:50:05+09:00",
  "races_in_program": 132,
  "races_with_result": 132,
  "results_final": true,
@@ -8,11 +8,9 @@
  "original": true,
  "source": "boaters",
  "races": 132,
- "predicted": 68,
- "with_odds": 68,
- "not_predicted": {
-  "展示なし": 64
- },
+ "predicted": 132,
+ "with_odds": 132,
+ "not_predicted": {},
  "history_date": "2026-12-07",
- "settled_races": 68
+ "settled_races": 132
 }

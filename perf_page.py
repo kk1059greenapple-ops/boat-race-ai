@@ -9,7 +9,8 @@ import streamlit as st
 from boatrace_ai import performance as PF
 from boatrace_ai.boat_colors import combo_html
 from boatrace_ai.codes import STADIUMS
-from boatrace_ai.nightly import MARK_BASES
+from boatrace_ai import recommend as RC
+from boatrace_ai.nightly import MANSHU_MIN, MARK_BASES
 
 
 @st.cache_data
@@ -23,10 +24,33 @@ SHORT = {"AIのおすすめ 10点": "AI 10点", "AIのおすすめ 20点": "AI 2
          "AIのおすすめ 合成2倍": "AI 合成2倍", "AIのおすすめ 合成3倍": "AI 合成3倍",
          "万舟モード 条件A 10点": "万舟A 10点", "万舟モード 条件A 20点": "万舟A 20点", "万舟モード 条件A 30点": "万舟A 30点",
          "万舟モード 条件B 10点": "万舟B 10点", "万舟モード 条件B 20点": "万舟B 20点", "万舟モード 条件B 30点": "万舟B 30点"}
-CONDITION_NOTE = ('<div class="small">万舟モードは万舟確率15%以上のレースだけ。'
-                  '万舟A：万舟確率特化（オッズ込み）25%以上・1号艇の人気上の1着率40%未満・G3以上のレースだけ。'
-                  '万舟B：特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目をAIが人気ほど来ると見ていないレースだけ。'
-                  'A・Bは2026年の過去レースから探した候補で、これからの成績で確かめるためのもの（2026-12-08の朝の記録＝12-07分から）。</div>')
+# 買い方ごとの「どのレースで買うか・どの目を買うか」（2026-12-09 持ち主の指示：条件を表示する）
+_LO = {k: (lo, hi) for k, _, lo, hi in RC.SETS}
+_MAN = f"{MANSHU_MIN:.0%}"
+RULES = [
+    ("AI 10・20・30点", "全レース", "AIの確率が高い順に10・20・30点（オッズの区切りなし）"),
+    ("本命 6点", "全レース", f"{_LO['honmei'][1]:g}倍未満の目から、確率が高い順に6点（{_LO['honmei'][1]:g}倍未満の目が6つ無いレースは少なくなる）"),
+    ("中穴 20点", "全レース", f"{_LO['chuana'][0]:g}倍以上の目（上限なし）から、確率が高い順に20点"),
+    ("万舟 10〜40点", f"万舟確率{_MAN}以上のレースだけ", f"{_LO['manshu'][0]:g}倍以上の目から、確率が高い順に10・20・30・40点"),
+    ("万舟A 10〜30点", "万舟確率特化（オッズ込み）25%以上・1号艇の人気上の1着率40%未満・G3以上のレースだけ",
+     f"{_LO['manshu'][0]:g}倍以上の目から、確率が高い順"),
+    ("万舟B 10〜30点", "特化20%以上・AIの1着本命と人気の1着本命が違う・100倍以上の目をAIが人気ほど来ると見ていないレースだけ",
+     f"{_LO['manshu'][0]:g}倍以上の目から、確率が高い順"),
+    ("AI 合成2倍・3倍", "全レース（1点目から合成オッズが2倍・3倍を下回るレースは見送り）",
+     "確率が高い順に足していき、次を足すと合成オッズが2倍・3倍を下回る所で止める"),
+]
+RULES_NOTE = ("どの買い方も、締切時点（確定）のオッズがある目から選びます。表の「レース」は、その買い方で1点以上買ったレースの数です。"
+              "万舟A・Bは2026年の過去レースから探した候補で、これからの成績で確かめるためのもの（12-07分から記録）。")
+
+
+def _rules_html() -> str:
+    h = f'{TABLE}<tr><th>買い方</th><th>買うレース（条件）</th><th>買う目</th></tr>'
+    for name, race, combos in RULES:
+        h += (f"<tr><td>{html.escape(name)}</td><td style='white-space:normal'>{html.escape(race)}</td>"
+              f"<td style='white-space:normal'>{html.escape(combos)}</td></tr>")
+    return h + f'</table></div><div class="small">{html.escape(RULES_NOTE)}</div>'
+
+
 WEEKDAY = "月火水木金土日"
 TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
 
@@ -86,7 +110,8 @@ def render() -> None:
 
     st.markdown("##### パターンごと")
     st.markdown(_table(PF.summarize(x)), unsafe_allow_html=True)
-    st.markdown(CONDITION_NOTE, unsafe_allow_html=True)
+    with st.expander("買い方ごとの条件（どのレースで、どの目を買うか）", expanded=True):
+        st.markdown(_rules_html(), unsafe_allow_html=True)
 
     st.markdown("##### おすすめマーク別")
     base = st.radio("マークを付ける基準（AIのおすすめの点数）", MARK_BASES, horizontal=True, index=0,

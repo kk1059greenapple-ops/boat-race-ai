@@ -477,7 +477,9 @@ def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
         log.info("%s: オリジナル展示がまだそろっていません。次回にやり直します", date)
         return False
     # 当日の夜は Open API の直前情報がまだ全部そろっていないので、オリジナル展示と一緒に取った直前情報を使う
-    n_prev = len({(x["race_stadium_number"], x["race_number"]) for x in (prev or {}).get("previews", [])})
+    # （レースが並んでいても、展示タイムがまだ入っていないことがある。2026-12-08 は 132 レース中 64 レースが空だった）
+    n_prev = len({(x["race_stadium_number"], x["race_number"]) for x in (prev or {}).get("previews", [])
+                  if any(_z(b.get("racer_exhibition_time")) for b in x.get("boats", []))})
     if n_prev < n_prog and original is not None:
         prev = RBS.previews_from_original(_original_raw(date), date)
     status = {"date": date, "processed_at": dt.datetime.now(JST).isoformat(timespec="seconds"),
