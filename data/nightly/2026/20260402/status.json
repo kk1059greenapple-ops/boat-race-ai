@@ -1,0 +1,18 @@
+{
+ "date": "2026-04-02",
+ "processed_at": "2026-12-09T02:03:16+09:00",
+ "races_in_program": 120,
+ "races_with_result": 108,
+ "results_final": false,
+ "odds_races": 120,
+ "original": false,
+ "source": "open_api+turnmark",
+ "races": 120,
+ "predicted": 108,
+ "with_odds": 108,
+ "not_predicted": {
+  "展示なし": 12
+ },
+ "history_date": "2026-04-01",
+ "settled_races": 108
+}

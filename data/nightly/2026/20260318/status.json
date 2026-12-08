@@ -1,0 +1,16 @@
+{
+ "date": "2026-03-18",
+ "processed_at": "2026-12-09T02:00:15+09:00",
+ "races_in_program": 132,
+ "races_with_result": 132,
+ "results_final": true,
+ "odds_races": 132,
+ "original": false,
+ "source": "open_api+turnmark",
+ "races": 132,
+ "predicted": 132,
+ "with_odds": 132,
+ "not_predicted": {},
+ "history_date": "2026-03-17",
+ "settled_races": 132
+}
