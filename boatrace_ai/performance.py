@@ -20,6 +20,9 @@ def data_version() -> float:
     return max((os.path.getmtime(f) for f in fs), default=0.0)
 
 
+DROP = ["stakes", "odds", "stake_total", "settled"]   # 成績ページでは使わない列
+
+
 def load_bets(root: str = NIGHTLY) -> pd.DataFrame:
     """答え合わせ済みのレース×パターン。おすすめマーク・万舟の段階などのレースの情報を付ける。"""
     out = []
@@ -29,12 +32,26 @@ def load_bets(root: str = NIGHTLY) -> pd.DataFrame:
             continue
         rf = os.path.join(os.path.dirname(f), "races.parquet")
         r = pd.read_parquet(rf).reindex(columns=KEY + [f"mark{n}" for n in MARK_BASES] + ["manshu_tier", "favorite", "favorite_win"])
-        out.append(b[b.settled.astype(bool)].merge(r, on=KEY, how="left"))
+        b = b[b.settled.astype(bool)].drop(columns=[c for c in DROP if c in b])
+        out.append(b.merge(r, on=KEY, how="left"))
     if not out:
         return pd.DataFrame()
     d = pd.concat(out, ignore_index=True)
     d["race_date"] = pd.to_datetime(d.race_date)
     d["bought"] = d.investment > 0
+    # 1年分で約90万行になるので、メモリを小さく（Streamlit Cloud で落ちないように。2026-12-09）
+    for c in ["pattern", "result_combo", "manshu_tier"] + [f"mark{n}" for n in MARK_BASES]:
+        if c in d:
+            d[c] = d[c].astype("category")
+    for c in ["stadium", "race_number", "n"]:
+        if c in d:
+            d[c] = d[c].astype("int16")
+    for c in ["payout", "refund", "investment"]:
+        if c in d:
+            d[c] = d[c].astype("int32")
+    for c in ["p_total", "syn_odds", "favorite", "favorite_win"]:
+        if c in d:
+            d[c] = d[c].astype("float32")
     return d
 
 

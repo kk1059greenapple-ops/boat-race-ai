@@ -13,11 +13,12 @@ from boatrace_ai import recommend as RC
 from boatrace_ai.nightly import MANSHU_MIN, MARK_BASES
 
 
-@st.cache_data
+@st.cache_resource(max_entries=1)       # コピーを作らず、古い版は捨てる（メモリ節約。中身は書き換えない）
 def _bets(version: float) -> pd.DataFrame:
     return PF.load_bets()
 
 
+RACE_ROWS_MAX = 300      # レースごとの表に出す上限（全期間だと5万行になり、アプリが落ちた。2026-12-09）
 SHORT = {"AIのおすすめ 10点": "AI 10点", "AIのおすすめ 20点": "AI 20点", "AIのおすすめ 30点": "AI 30点",
          "本命モード 6点": "本命 6点", "中穴モード 20点": "中穴 20点", "万舟モード 10点": "万舟 10点", "万舟モード 20点": "万舟 20点",
          "万舟モード 30点": "万舟 30点", "万舟モード 40点": "万舟 40点",
@@ -68,6 +69,10 @@ def _signed(v) -> str:
 def _table(s: pd.DataFrame, first: str = "pattern", first_label: str = "パターン") -> str:
     if s.empty:
         return '<p class="small">該当するレースがありません。</p>'
+    if len(rr) > RACE_ROWS_MAX:
+        st.markdown(f'<p class="small">{len(rr):,}レースあるので、新しい{RACE_ROWS_MAX}レースだけ出しています。'
+                    '日付・場で絞ると全部出ます。</p>', unsafe_allow_html=True)
+        rr = rr.tail(RACE_ROWS_MAX)
     h = (f'{TABLE}<tr><th>{first_label}</th>'
          '<th class="num">レース</th><th class="num">的中率</th><th class="num">回収率</th>'
          '<th class="num">的中金額</th><th class="num">投資額</th><th class="num">収支</th></tr>')
@@ -136,6 +141,10 @@ def render() -> None:
     if rr.empty:
         st.markdown('<p class="small">該当するレースがありません。</p>', unsafe_allow_html=True)
         return
+    if len(rr) > RACE_ROWS_MAX:
+        st.markdown(f'<p class="small">{len(rr):,}レースあるので、新しい{RACE_ROWS_MAX}レースだけ出しています。'
+                    '日付・場で絞ると全部出ます。</p>', unsafe_allow_html=True)
+        rr = rr.tail(RACE_ROWS_MAX)
     h = (f'{TABLE}<tr><th>レース</th><th class="num">合成オッズ</th><th>結果</th><th class="num">払戻</th><th>買い目</th></tr>')
     for _, r in rr.iterrows():
         mark = "◎" if r.hit else ""
