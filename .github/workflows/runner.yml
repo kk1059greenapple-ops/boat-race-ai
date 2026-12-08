@@ -1,0 +1,43 @@
+# 1日中動く係（2026-12-08 持ち主の指示）。boatrace_ai/runner.py が中で時刻を見ながら、
+#   7:00〜21:40 の20分ごとに通知の見回り／23:00〜7:00 にその日の分を取って成績を出す／残りの時間はずっと過去1年分のオリジナル展示
+# をやる。GitHub の時刻指定の実行は遅れたり飛ばされたりするので、1回 約5時間40分動いて、終わる前に次の回を自分で起動してつなぐ。
+# 毎時の時刻指定は「つながりが切れていたら起こし直す」ためだけのもの。
+# boaters には1本ずつ。concurrency の組 boaters で、動いているのは1つ・待っているのは1つまで（新しく来た待ちが古い待ちに代わる）。
+name: runner
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: boaters
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+env:
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+  GIT_COMMITTER_NAME: github-actions[bot]
+  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: run all day
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+        run: python -m boatrace_ai.runner --minutes 335
+      - name: start the next run
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run runner.yml --ref main

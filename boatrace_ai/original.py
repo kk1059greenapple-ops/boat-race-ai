@@ -51,13 +51,14 @@ class OutOfWindow(Exception):
 
 
 DEADLINE: dt.datetime | None = None   # --minutes の区切り
+ANYTIME = False                       # --anytime：時間帯に関係なく取る（昼は runner が通知の合間に動かす。2026-12-08 持ち主の指示）
 
 
 def in_window(now: dt.datetime) -> bool:
     """取ってよい時間帯か（夜 23:00〜翌 7:00。2026-12-08 持ち主の指示）。--minutes の区切りを過ぎたら False。"""
     if DEADLINE is not None and now >= DEADLINE:
         return False
-    return now.hour >= WINDOW_START or now.hour < WINDOW_END
+    return ANYTIME or now.hour >= WINDOW_START or now.hour < WINDOW_END
 
 
 def _settings() -> dict:
@@ -228,11 +229,14 @@ def main(argv=None) -> None:
     ap.add_argument("--date", help="この日だけ取る（試し用）")
     ap.add_argument("--limit", type=int, help="取るレース数の上限（試し用）")
     ap.add_argument("--minutes", type=int, help="この分数たったら区切る（GitHub Actions の時間の上限に合わせる）")
+    ap.add_argument("--anytime", action="store_true",
+                    help="時間帯に関係なく取る（--minutes の区切りは守る）。その日のレースは 23:00 前には取らない")
     ap.add_argument("--recent-only", action="store_true",
                     help="開始日〜今日の分（オリジナル展示と、boaters の結果・確定オッズ）だけ取る。過去1年分は取らない")
     a = ap.parse_args(argv)
     now = dt.datetime.now(JST)
-    global DEADLINE
+    global DEADLINE, ANYTIME
+    ANYTIME = a.anytime
     if a.minutes:
         DEADLINE = now + dt.timedelta(minutes=a.minutes)
     if not a.force and not in_window(now):
