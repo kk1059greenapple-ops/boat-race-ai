@@ -24,7 +24,7 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
 
 | どこで | いつ（日本時間） | やること |
 |---|---|---|
-| GitHub Actions `runner` | 1日中（1回 約5時間40分、終わる前に次の回を自分で起動。毎時の時刻指定は止まっていた時の起こし直し用） | 7:00〜21:40 の20分ごとに通知の見回り／23:00〜7:00 にその日のオリジナル展示・結果・確定オッズを取って成績を出す／残りの時間はずっと過去1年分のオリジナル展示（2026-12-08 から。boaters へは1本ずつ・2秒以上あける） |
+| Mac の `runner`（launchd） | 1日中（Mac が起きている時。止まっても起こし直す） | 7:00〜21:40 の20分ごとに通知の見回り（LINE は GitHub の `line` に送ってもらう）／23:00〜7:00 にその日のオリジナル展示・結果・確定オッズを取って成績を出す／残りの時間は過去1年分のオリジナル展示。boaters へは1本ずつ、過去分は5秒・その日の分は3秒あける（2026-12-08 から。boaters が GitHub Actions を断るため Mac で動かす。GitHub 用の `runner.yml` は止めてある） |
 | GitHub Actions `nightly` | 手で動かす時だけ（毎晩の成績は `original` の中で 23 時台に出す） | まだの日の全レースに予想をかけ（展示の進入・確定オッズ）、6パターンの買い目を記録し、結果で答え合わせ。過去成績のスナップショットを1日進める |
 | GitHub Actions `monthly-retrain` | 毎月2日 9:00 | 再学習・補正のやり直し・5段階の区切りの確認。結果は `reports/monthly/` |
 | GitHub Actions `notify` | 手で動かす時だけ（20分ごと 7:00〜21:40 の見回りは `runner` がやる） | 締切まで40分以内で展示・オリジナル展示が出たレースを予想し（締切前の最後の見回りでもまだ出ていなければ、無いまま予想し）、AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら LINE で知らせる。万舟確率特化が20%以上か、万舟の条件A・Bに当てはまるレースも、場名・何レース目か・万舟確率だけを別に知らせる（買い目なし）。手動で test を選ぶとテストを1通送る。トークンと送り先は Secrets の `LINE_CHANNEL_ACCESS_TOKEN`・`LINE_USER_ID` |
@@ -32,7 +32,7 @@ boaters は GitHub Actions（クラウドのサーバー）からのアクセス
 
 - 成績は毎晩 23 時台に出ます（2026-12-08 から。boaters の結果・確定オッズを使う）。そろわなかった日は 3:00 の回でやり直し、それでもだめなら Open API の結果・turnmark のオッズで答え合わせします（3日たったら、そろっていなくても進めます。オリジナル展示が無い日は反映しないで予想します）。
 - `original` は、新しい日の分を先に取り、その後で過去1年分を取ります（その日のレースは 23:00 以降。1日取るごとに順番を見直す）。boaters がまた Actions を断るようになったら、Mac の係に戻せます（下）。
-- Mac の係（今は止めています）：`bash scripts/setup_mac_collector.sh` で動かし直せます（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。Mac と Actions を同時に動かすと boaters への接続が2本になるので、どちらか一方だけにします。
+- Mac の係：`bash scripts/setup_mac_collector.sh` で動かします（止める時は `bash scripts/setup_mac_collector.sh uninstall`）。ログは `~/Library/Logs/boat-race-ai/original.log`。Mac と Actions を同時に動かすと boaters への接続が2本になるので、どちらか一方だけにします。
 
 ## オリジナル展示の反映（フェーズ8・途中経過版）
 
