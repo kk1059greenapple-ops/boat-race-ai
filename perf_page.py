@@ -69,10 +69,6 @@ def _signed(v) -> str:
 def _table(s: pd.DataFrame, first: str = "pattern", first_label: str = "パターン") -> str:
     if s.empty:
         return '<p class="small">該当するレースがありません。</p>'
-    if len(rr) > RACE_ROWS_MAX:
-        st.markdown(f'<p class="small">{len(rr):,}レースあるので、新しい{RACE_ROWS_MAX}レースだけ出しています。'
-                    '日付・場で絞ると全部出ます。</p>', unsafe_allow_html=True)
-        rr = rr.tail(RACE_ROWS_MAX)
     h = (f'{TABLE}<tr><th>{first_label}</th>'
          '<th class="num">レース</th><th class="num">的中率</th><th class="num">回収率</th>'
          '<th class="num">的中金額</th><th class="num">投資額</th><th class="num">収支</th></tr>')
