@@ -32,6 +32,7 @@ import pandas as pd
 import requests
 
 from . import fetch
+from . import programs_boaters as PB
 from . import results_boaters as RBS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,9 +116,22 @@ def race_list(date: str) -> list[tuple[int, int]] | None:
     ymd = date.replace("-", "")
     r = requests.get(PROGRAMS.format(y=ymd[:4], ymd=ymd), timeout=120, headers={"User-Agent": fetch.USER_AGENT})
     if r.status_code == 404:
-        return None
+        return boaters_race_list(date)
     r.raise_for_status()
     return sorted({(int(x["race_stadium_number"]), int(x["race_number"])) for x in r.json()["programs"]})
+
+
+def boaters_race_list(date: str) -> list[tuple[int, int]] | None:
+    """Open API に出走表が無い日（2026-12-11 に起きた）は、boaters から出走表を取って使う（programs_boaters.py）。
+    ここ数日の分だけ（それより古い日は Open API に必ずある）。"""
+    age = (dt.datetime.now(JST).date() - dt.date.fromisoformat(date)).days
+    if not 0 <= age <= 3:
+        return None
+    raw = PB.load(date)
+    if not raw.get("complete"):
+        log.info("%s: Open API に出走表が無いので、boaters から取ります", date)
+        raw = PB.collect_day(date)
+    return [tuple(x) for x in raw.get("race_list") or []] or None
 
 
 def collect_day(date: str, force: bool = False, limit: int | None = None) -> dict:

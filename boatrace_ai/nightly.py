@@ -45,6 +45,7 @@ from . import fetch
 from . import manshu_odds as MO
 from . import predict as P
 from . import recommend as RC
+from . import programs_boaters as PB
 from . import results_boaters as RBS
 from .betting import allocate_equal_payout, synthetic_odds
 from .dataset import KEY
@@ -138,9 +139,14 @@ def results_final(date: str) -> bool:
     return t >= pd.Timestamp(date, tz="Asia/Tokyo") + pd.Timedelta(hours=27)
 
 
+def programs(date: str) -> dict | None:
+    """その日の出走表（Open API の形）。Open API に無い日は、boaters から取って保存した分（programs_boaters.py）。"""
+    return open_api_json("programs", date) or PB.load_programs(date)
+
+
 def race_list(date: str) -> list[tuple[int, int]]:
-    """その日のレース（場番号, R）。Open API の出走表から。"""
-    j = open_api_json("programs", date)
+    """その日のレース（場番号, R）。Open API の出走表から（無い日は boaters から取った出走表）。"""
+    j = programs(date)
     if not j:
         return []
     return sorted({(int(x["race_stadium_number"]), int(x["race_number"])) for x in j["programs"]})
@@ -449,7 +455,7 @@ def _ex_mean_add_day(date: str, previews: dict | None) -> None:
 def process_day(date: str, today: dt.date, assets: P.Assets) -> bool:
     """その日を処理できたら True。データがまだそろっていなければ False（次回にやり直す）。"""
     age = (pd.Timestamp(today) - pd.Timestamp(date)).days
-    prog, prev, res = open_api_json("programs", date), open_api_json("previews", date), open_api_json("results", date)
+    prog, prev, res = programs(date), open_api_json("previews", date), open_api_json("results", date)
     if not prog:
         if age < GIVE_UP_DAYS:
             log.info("%s: 出走表がまだありません", date)

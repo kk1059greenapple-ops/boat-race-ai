@@ -29,6 +29,7 @@ from . import fetch
 from . import manshu_odds as MO
 from . import nightly as N
 from . import predict as P
+from . import programs_boaters as PB
 from . import recommend as RC
 from .codes import STADIUMS
 
@@ -213,7 +214,14 @@ def save_state(date: str, st: dict) -> None:
 def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
     now = now or dt.datetime.now(JST)
     date = now.date().isoformat()
-    prog = N.open_api_json("programs", date)
+    prog = N.programs(date)
+    if not prog:                     # Open API に出走表が無い日は boaters から取る（2026-12-11 持ち主の指示）
+        log.info("%s：Open API に出走表が無いので、boaters から取ります", date)
+        try:
+            PB.collect_day(date)
+        except (fetch.FetchStopped, requests.RequestException, ValueError) as e:
+            log.warning("boaters の出走表が取れません：%s", e)
+        prog = N.programs(date)
     if not prog:
         log.warning("%s の出走表がまだありません", date)
         return {"date": date, "checked": 0, "sent": 0}
