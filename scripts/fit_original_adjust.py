@@ -1,4 +1,4 @@
-"""フェーズ8（途中経過版）：オリジナル展示で120通りの確率を直す係数を決め、前後を比べる。
+"""フェーズ8：オリジナル展示で120通りの確率を直す係数を決め、前後を比べる。
 
 使い方:
   BOATRACE_NIGHTLY_DIR=<original.parquet があるフォルダ> .venv/bin/python scripts/fit_original_adjust.py [--split 2026-11-16] [--save]
@@ -206,7 +206,7 @@ def main():
         sd_all = stadium_sd(D)
         Call, cols = design(C, D, sd_all)
         b_all = Fit(Call, cols).solve()
-        out = {"_説明": "オリジナル展示で120通りの確率を直す係数（フェーズ8・途中経過版）。scripts/fit_original_adjust.py で作る",
+        out = {"_説明": "オリジナル展示で120通りの確率を直す係数（フェーズ8：過去1年分のオリジナル展示で決める）。scripts/fit_original_adjust.py で作る",
                "fit_from": str(pd.Timestamp(days[0]).date()), "fit_to": str(pd.Timestamp(days[-1]).date()),
                "fit_days": len(days), "fit_races": int(C.rid.nunique()),
                "made_at": dt.datetime.now().isoformat(timespec="seconds"),
