@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 
@@ -174,11 +175,27 @@ def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list
     return "\n".join(lines + [APP_URL])
 
 
+def gh_path() -> str | None:
+    """gh の場所。launchd の PATH には ~/.local/bin が無いので、よくある置き場所も探す（2026-12-14 これで 12/9 から送れていなかった）。"""
+    found = shutil.which("gh")
+    if found:
+        return found
+    for c in ("~/.local/bin/gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"):
+        c = os.path.expanduser(c)
+        if os.access(c, os.X_OK):
+            return c
+    return None
+
+
 def send_line(text: str) -> bool:
     token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
     if (not token or not to) and os.environ.get("LINE_VIA_GITHUB") == "1":
         # Mac で動く時：トークンを Mac に置かず、GitHub の line.yml（Secrets を持つ）に送ってもらう
-        r = subprocess.run(["gh", "workflow", "run", "line.yml", "--repo", GITHUB_REPO, "-f", f"text={text[:4900]}"],
+        gh = gh_path()
+        if gh is None:
+            log.error("LINE の送信を GitHub に頼めませんでした：gh コマンドが見つかりません")
+            return False
+        r = subprocess.run([gh, "workflow", "run", "line.yml", "--repo", GITHUB_REPO, "-f", f"text={text[:4900]}"],
                            capture_output=True, text=True)
         if r.returncode != 0:
             log.error("LINE の送信を GitHub に頼めませんでした：%s", r.stderr[:200])

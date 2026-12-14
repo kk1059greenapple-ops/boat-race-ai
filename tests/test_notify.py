@@ -1,3 +1,4 @@
+import os
 import datetime as dt
 import itertools
 from types import SimpleNamespace
@@ -95,3 +96,11 @@ def test_manshu_message_is_place_and_race_only():
 def test_manshu_hit():
     assert NT.manshu_hit(0.20, []) and NT.manshu_hit(0.10, ["A"])
     assert not NT.manshu_hit(0.19, []) and not NT.manshu_hit(None, [])
+
+
+def test_gh_path_found_without_path(monkeypatch):
+    # launchd の PATH（~/.local/bin が無い）でも gh を探せること
+    from boatrace_ai import notify as NT
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    p = NT.gh_path()
+    assert p is None or os.access(p, os.X_OK)

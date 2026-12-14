@@ -58,7 +58,7 @@ cat > "$PLIST" <<EOF
   <key>WorkingDirectory</key><string>$APP/repo</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    <key>PATH</key><string>$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
     <key>LINE_VIA_GITHUB</key><string>1</string>
   </dict>
   <key>KeepAlive</key><true/>
