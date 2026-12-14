@@ -1,18 +1,18 @@
 {
  "date": "2026-06-03",
- "processed_at": "2026-12-09T02:15:27+09:00",
+ "processed_at": "2026-12-13T07:40:24+09:00",
  "races_in_program": 144,
  "races_with_result": 96,
  "results_final": true,
  "odds_races": 144,
- "original": false,
+ "original": true,
  "source": "open_api+turnmark",
  "races": 144,
- "predicted": 93,
- "with_odds": 93,
+ "predicted": 96,
+ "with_odds": 96,
  "not_predicted": {
-  "展示なし": 51
+  "展示なし": 48
  },
  "history_date": "2026-06-02",
- "settled_races": 93
+ "settled_races": 96
 }
