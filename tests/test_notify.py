@@ -91,8 +91,9 @@ def test_manshu_message_is_place_and_race_only():
 
 
 def test_manshu_hit():
-    assert NT.manshu_hit(0.20, []) and NT.manshu_hit(0.10, ["A"])
-    assert not NT.manshu_hit(0.19, []) and not NT.manshu_hit(None, [])
+    assert NT.manshu_hit(0.20, [], 0.20) and NT.manshu_hit(0.10, ["A"], 0.05)
+    assert not NT.manshu_hit(0.25, [], 0.19) and not NT.manshu_hit(0.19, [], 0.30)   # 万舟率と特化は両方20%以上
+    assert not NT.manshu_hit(None, [], 0.30) and not NT.manshu_hit(0.30, [])
 
 
 def test_gh_path_found_without_path(monkeypatch):

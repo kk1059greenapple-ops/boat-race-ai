@@ -12,7 +12,7 @@
   無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
 - 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
-  万舟確率特化が MANSHU_MIN（20%）以上のレースも同じように知らせる（同日の指示）。条件Bは20%以上が前提なので、1レース1通にまとめる。
+  万舟確率と万舟確率特化が両方 MANSHU_MIN（20%）以上のレースも同じように知らせる（12-08 の指示、12-16 に万舟確率も条件に）。条件Bは20%以上が前提なので、1レース1通にまとめる。
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ INTERVAL = 5           # 見回りの間隔（分）。runner.NOTIFY_EVERY と�
 COND_P = 0.60
 COND_SYN = 1.5
 POINTS = (6, 10)
-MANSHU_MIN = 0.20     # 万舟確率特化（オッズ込み）がこれ以上なら知らせる
+MANSHU_MIN = 0.20     # 万舟確率（AI）と万舟確率特化（オッズ込み）が両方これ以上なら知らせる（2026-12-16 持ち主の指示。前は特化だけ）
 NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
 GITHUB_REPO = "kk1059greenapple-ops/boat-race-ai"
 APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
@@ -157,13 +157,17 @@ def manshu_conditions(pg, ex, pr, d) -> tuple[float | None, list[str]]:
     return mo, MO.matched_conditions(f)
 
 
-def manshu_hit(mo: float | None, conds: list[str]) -> bool:
-    return bool(conds) or (mo is not None and mo >= MANSHU_MIN)
+def manshu_hit(mo: float | None, conds: list[str], manshu: float | None = None) -> bool:
+    """条件A・Bに当てはまるか、万舟確率と特化が両方 MANSHU_MIN 以上。"""
+    both = mo is not None and manshu is not None and mo >= MANSHU_MIN and manshu >= MANSHU_MIN
+    return bool(conds) or both
 
 
-def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str], ex=None) -> str:
+def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str], ex=None,
+                   manshu: float | None = None) -> str:
     name = STADIUMS.get(pg.stadium, (str(pg.stadium),))[0]
-    head = f"【万舟特化 {100 * mo:.0f}%】" if mo is not None else "【万舟】"
+    rate = f"万舟率 {100 * manshu:.0f}%・" if manshu is not None else ""
+    head = f"【{rate}万舟特化 {100 * mo:.0f}%】" if mo is not None else "【万舟】"
     lines = [head + f"{name} {pg.race_number}R" + (f"（締切 {closed:%H:%M}）" if closed else "")]
     if conds:
         lines.append(f"万舟の条件{'・'.join(conds)}にも当てはまります")
@@ -279,9 +283,10 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         d = RC.with_odds(pr.combos, odds)
         if key not in st["sent_manshu"]:
             mo, conds = manshu_conditions(pg, ex, pr, d)
-            log.info("%s：万舟特化 %s・条件 %s", key, "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
-            if manshu_hit(mo, conds):
-                text = manshu_message(pg, closed, mo, conds, ex)
+            log.info("%s：万舟率 %.0f%%・万舟特化 %s・条件 %s", key, 100 * (pr.manshu or 0),
+                     "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
+            if manshu_hit(mo, conds, pr.manshu):
+                text = manshu_message(pg, closed, mo, conds, ex, pr.manshu)
                 ok = send_line(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
                     sent += 1
