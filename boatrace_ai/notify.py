@@ -38,9 +38,9 @@ from .codes import STADIUMS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE_DIR = os.environ.get("BOATRACE_NOTIFY_DIR", os.path.join(ROOT, "data", "notify"))
 JST = dt.timezone(dt.timedelta(hours=9))
-WINDOW_MIN = 30        # 締切まで30分以内のレースを見る（10分ごとに動くので、展示がそろったところを逃しにくい。2026-12-16）
+WINDOW_MIN = 18        # 締切まで18分以内のレースを見る。展示・オリジナル展示は締切15分前くらいに出るので、5分ごとに見て逃さない（2026-12-16 持ち主の話）
 MIN_LEFT = 3           # 締切まで3分を切ったレースは見ない
-INTERVAL = 10          # 見回りの間隔（分）。runner.NOTIFY_EVERY と同じ
+INTERVAL = 5           # 見回りの間隔（分）。runner.NOTIFY_EVERY と同じ
 COND_P = 0.60
 COND_SYN = 1.5
 POINTS = (6, 10)
