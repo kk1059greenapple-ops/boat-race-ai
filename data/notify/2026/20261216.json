@@ -452,7 +452,7 @@
    "line": true
   }
  },
- "warned": false,
+ "warned": true,
  "sent_manshu": {
   "10-2": {
    "at": "2026-12-16T09:00+09:00",
