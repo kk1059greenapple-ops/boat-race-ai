@@ -2,6 +2,10 @@
 name: probe
 on:
   workflow_dispatch:
+    inputs:
+      race:
+        description: "その日に開催している場とレース（例 tokuyama/12R）"
+        default: "tokuyama/12R"
 permissions:
   contents: read
 jobs:
@@ -12,10 +16,10 @@ jobs:
       - name: boaters を3ページだけ読む
         run: |
           UA="boat-race-ai/0.1 (personal non-commercial research; max 1 request per 2 seconds)"
-          D=$(TZ=Asia/Tokyo date +%F)
+          D=$(TZ=Asia/Tokyo date +%F); R="${{ inputs.race }}"
           for u in "https://boaters-boatrace.com/race/$D" \
-                   "https://boaters-boatrace.com/race/kiryu/$D/1R/last-minute?last-minute-content=original-tenji" \
-                   "https://boaters-boatrace.com/race/kiryu/$D/1R/odds?odds-content=3rentan"; do
-            c=$(curl -s -o /tmp/p.html -w '%{http_code}' -A "$UA" "$u"); echo "$c $(wc -c < /tmp/p.html) bytes  $u"
+                   "https://boaters-boatrace.com/race/${R%%/*}/$D/${R##*/}/last-minute?last-minute-content=original-tenji" \
+                   "https://boaters-boatrace.com/race/${R%%/*}/$D/${R##*/}/odds?odds-content=3rentan"; do
+            r=$(curl -sL -o /tmp/p.html -w '%{http_code} 移動%{num_redirects}回 → %{url_effective}' -A "$UA" "$u"); echo "$r  中身$(grep -c __NEXT_DATA__ /tmp/p.html)  元 $u"
             sleep 3
           done
