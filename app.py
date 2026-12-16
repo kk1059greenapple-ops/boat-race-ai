@@ -118,8 +118,8 @@ if st.radio("ページ", ["予想", "成績"], horizontal=True, label_visibility
     st.stop()
 c1, c2 = st.columns([1, 1])
 date = c1.date_input("日付", value=dt.datetime.now(JST).date())
-race_no = c2.selectbox("レース", list(range(1, 13)), format_func=lambda r: f"{r}R")
-stadium = st.selectbox("場", list(STADIUMS), format_func=lambda s: f"{s:02d} {STADIUMS[s][0]}")
+race_no = c2.selectbox("レース", list(range(1, 13)), format_func=lambda r: f"{r}R", filter_mode=None)
+stadium = st.selectbox("場", list(STADIUMS), format_func=lambda s: f"{s:02d} {STADIUMS[s][0]}", filter_mode=None)
 key = (date.isoformat(), stadium, race_no)
 rd = rs.get(*key)
 n_boats = len([r for r in rd.program.racers if not r.get("absent")]) if rd.program else 6
@@ -232,7 +232,7 @@ with st.expander("進入コース（初期値は展示の進入）", expanded=Fa
         if st.session_state.get(ckey(b)) not in range(1, n_boats + 1):
             st.session_state[ckey(b)] = waku(boats)[b]
         cols[i % 2].selectbox(f"{b}号艇 {names.get(b, '')}", list(range(1, n_boats + 1)), key=ckey(b),
-                              format_func=lambda c: f"{c}コース", on_change=on_course_change)
+                              format_func=lambda c: f"{c}コース", on_change=on_course_change, filter_mode=None)
     st.button("枠なりに戻す", on_click=on_reset_entry, width="stretch")
 
 # ------------------------------------------------------------------ 3. ボタン
@@ -337,7 +337,7 @@ if res:
         mode = st.radio("何点まで出すか", ["合成オッズのライン", "点数"], index=1, horizontal=True, disabled=True,
                         key=f"mode_noodds_{key}")
     if mode == "点数":
-        n = st.selectbox("点数", RC.COUNTS, index=1, format_func=lambda x: f"{x}点", key=f"count_{key}")
+        n = st.selectbox("点数", RC.COUNTS, index=1, format_func=lambda x: f"{x}点", key=f"count_{key}", filter_mode=None)
         sets = RC.make_sets(d, "count", n, member_odds=calc_odds)
         tab = RC.count_table(d)
         rows = "".join(f"<tr><td>{int(r['点数'])}点</td><td class='num'>{pct(r['当たる確率'])}</td><td class='num'>{odds_txt(r['合成オッズ'])}</td></tr>"
@@ -346,7 +346,7 @@ if res:
                     f"<table class='t'><tr><th>点数</th><th class='num'>当たる確率</th><th class='num'>合成オッズ</th></tr>{rows}</table>",
                     unsafe_allow_html=True)
     else:
-        line = st.selectbox("合成オッズのライン", RC.LINES, index=1, format_func=lambda x: f"{x}倍", key=f"line_{key}")
+        line = st.selectbox("合成オッズのライン", RC.LINES, index=1, format_func=lambda x: f"{x}倍", key=f"line_{key}", filter_mode=None)
         sets = RC.make_sets(d, "line", line, member_odds=calc_odds)
     st.markdown("<div class='small'>確率…AIの当たる確率（答え合わせで補正済み）。適正…適正オッズ＝1 ÷ 確率（損も得もしない境目）。実際…実際のオッズ。"
                 "合成オッズ…買い目全体を1つの賭けと見た時のオッズ（1 ÷ Σ 1/各目のオッズ）。"

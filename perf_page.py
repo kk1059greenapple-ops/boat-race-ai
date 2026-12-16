@@ -95,15 +95,15 @@ def render() -> None:
     value = None
     if unit == "日別":
         days = sorted(d.race_date.dt.date.unique(), reverse=True)
-        value = st.selectbox("日付", days, format_func=lambda x: f"{x:%Y-%m-%d}（{WEEKDAY[x.weekday()]}）")
+        value = st.selectbox("日付", days, format_func=lambda x: f"{x:%Y-%m-%d}（{WEEKDAY[x.weekday()]}）", filter_mode=None)
     elif unit == "週":
         weeks = sorted((d.race_date - pd.to_timedelta(d.race_date.dt.weekday, unit="D")).dt.date.unique(), reverse=True)
         value = st.selectbox("週（月曜〜日曜）", weeks,
-                             format_func=lambda x: f"{x:%Y-%m-%d} 〜 {(pd.Timestamp(x) + pd.Timedelta(days=6)):%m-%d}")
+                             format_func=lambda x: f"{x:%Y-%m-%d} 〜 {(pd.Timestamp(x) + pd.Timedelta(days=6)):%m-%d}", filter_mode=None)
     elif unit == "月":
-        value = st.selectbox("月", sorted(d.race_date.dt.strftime("%Y-%m").unique(), reverse=True))
+        value = st.selectbox("月", sorted(d.race_date.dt.strftime("%Y-%m").unique(), reverse=True), filter_mode=None)
     stadiums = sorted(d.stadium.unique())
-    st_sel = st.selectbox("場", [0] + stadiums, format_func=lambda s: "全場" if s == 0 else f"{s:02d} {STADIUMS[s][0]}")
+    st_sel = st.selectbox("場", [0] + stadiums, format_func=lambda s: "全場" if s == 0 else f"{s:02d} {STADIUMS[s][0]}", filter_mode=None)
     key = {"日別": "day", "週": "week", "月": "month", "全期間": "all"}[unit]
     x = PF.filter_period(d, key, value, st_sel or None)
     n_races = x.drop_duplicates(["race_date", "stadium", "race_number"]).shape[0]
@@ -124,7 +124,7 @@ def render() -> None:
         st.markdown(f"**おすすめが「{label}」のレース**（{nr:,}レース）")
         st.markdown(_table(g), unsafe_allow_html=True)
 
-    pat = st.selectbox("くわしく見るパターン（場ごと・レースごと）", PF.PATTERN_NAMES)
+    pat = st.selectbox("くわしく見るパターン（場ごと・レースごと）", PF.PATTERN_NAMES, filter_mode=None)
     if not st_sel and len(stadiums) > 1:
         st.markdown("##### 場ごと")
         s = PF.summarize(x[x.pattern == pat], ["stadium"])
