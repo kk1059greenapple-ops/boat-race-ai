@@ -1,0 +1,21 @@
+# GitHub から boaters が読めるか（断られないか）だけを確かめる。手動で1回ずつ。3ページだけ、3秒あけて読む。
+name: probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: boaters を3ページだけ読む
+        run: |
+          UA="boat-race-ai/0.1 (personal non-commercial research; max 1 request per 2 seconds)"
+          D=$(TZ=Asia/Tokyo date +%F)
+          for u in "https://boaters-boatrace.com/race/$D" \
+                   "https://boaters-boatrace.com/race/kiryu/$D/1R/last-minute?last-minute-content=original-tenji" \
+                   "https://boaters-boatrace.com/race/kiryu/$D/1R/odds?odds-content=3rentan"; do
+            c=$(curl -s -o /tmp/p.html -w '%{http_code}' -A "$UA" "$u"); echo "$c $(wc -c < /tmp/p.html) bytes  $u"
+            sleep 3
+          done
