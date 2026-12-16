@@ -4,8 +4,9 @@
 - 締切まで MIN_LEFT〜WINDOW 分のレースだけを見る（出走表は GitHub 上の Boatrace Open API）。
 - 展示（展示タイム）が出ていて、オリジナル展示も出ている（江戸川はもともと無いので展示だけでよい）レースを、
   boaters から展示とその時のオッズを読んで（1レース2ページ・2秒以上あけて）予想する。
-- 展示やオリジナル展示が出ないレースもあるので、締切前の最後の見回り（締切まで LAST_LOOK 分以内）でもまだ無ければ、
-  無いまま予想する（2026-12-08 持ち主の指示）。通知には「展示：なし」などと書く。
+- 展示とオリジナル展示（江戸川は展示だけ）が出るまでは判定しない。出ないまま締切が近づいたレースは知らせない
+  （2026-12-16 持ち主の指示。前は締切前の最後の見回りで、無いまま予想して知らせていた）。
+- 展示がそろって判定したレースは data/notify/ の judged に記録し、もう読みに行かない（boaters の負担を増やさない）。
 - 知らせたレースは data/notify/ に記録し、同じレースは2回知らせない。
 - LINE は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
   無い時は送らずに画面（ログ）に出すだけ。
@@ -37,10 +38,9 @@ from .codes import STADIUMS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE_DIR = os.environ.get("BOATRACE_NOTIFY_DIR", os.path.join(ROOT, "data", "notify"))
 JST = dt.timezone(dt.timedelta(hours=9))
-WINDOW_MIN = 40        # 締切まで40分以内のレースを見る（20分ごとに動くので、1レースを2回ほど見られる）
+WINDOW_MIN = 30        # 締切まで30分以内のレースを見る（10分ごとに動くので、展示がそろったところを逃しにくい。2026-12-16）
 MIN_LEFT = 3           # 締切まで3分を切ったレースは見ない
-INTERVAL = 20          # 見回りの間隔（分）
-LAST_LOOK = INTERVAL + MIN_LEFT   # 締切までこれ以内なら、次の見回りでは間に合わない＝最後の見回り
+INTERVAL = 10          # 見回りの間隔（分）。runner.NOTIFY_EVERY と同じ
 COND_P = 0.60
 COND_SYN = 1.5
 POINTS = (6, 10)
@@ -92,12 +92,10 @@ def mark_absent(pg, ex) -> None:
             r["absent"] = True
 
 
-def ready(pg, ex, last: bool = False) -> str | None:
-    """予想してよいか。だめな時は理由。最後の見回り（last）なら、展示・オリジナル展示が無くても予想する。"""
+def ready(pg, ex) -> str | None:
+    """予想してよいか。だめな時は理由。展示とオリジナル展示（江戸川は展示だけ）がそろうまで待つ。"""
     if sum(not r.get("absent") for r in pg.racers) < 3:
         return "出走3艇未満"
-    if last:
-        return None
     if ex is None or not ex.has_exhibition:
         return "展示まだ"
     if pg.stadium not in NO_ORIGINAL and not ex.original_items:
@@ -244,8 +242,9 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         return {"date": date, "checked": 0, "sent": 0}
     programs = [pg for pg, _ in N.records_from_open(prog, None)]
     st = load_state(date)
-    todo = [pg for pg in candidates(programs, date, now)
-            if f"{pg.stadium}-{pg.race_number}" not in st["sent"] or f"{pg.stadium}-{pg.race_number}" not in st["sent_manshu"]]
+    st.setdefault("judged", {})
+    todo = [pg for pg in candidates(programs, date, now) if f"{pg.stadium}-{pg.race_number}" not in st["judged"]
+            and (f"{pg.stadium}-{pg.race_number}" not in st["sent"] or f"{pg.stadium}-{pg.race_number}" not in st["sent_manshu"])]
     log.info("%s：締切まで%d分以内で、まだ知らせていないレース %d", now.strftime("%H:%M"), WINDOW_MIN, len(todo))
     assets, sent, checked, changed = None, 0, 0, False
     for pg in todo:
@@ -254,7 +253,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
             ex = fetch.fetch_exhibition(date, pg.stadium, pg.race_number)
             mark_absent(pg, ex)
             closed = _closed(pg, date)
-            why = ready(pg, ex, last=(closed - now).total_seconds() / 60 <= LAST_LOOK)
+            why = ready(pg, ex)
             if why:
                 log.info("%s：%s", key, why)
                 continue
@@ -272,6 +271,9 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
             log.info("%s：オッズまだ", key)
             continue
         checked += 1
+        if not dry_run:
+            st["judged"][key] = now.isoformat(timespec="minutes")
+            changed = True
         assets = assets or P.load_assets()
         pr = P.predict(assets, pg, ex, P.default_entry(pg, ex))
         d = RC.with_odds(pr.combos, odds)

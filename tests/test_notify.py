@@ -23,10 +23,10 @@ def _ex(boats, items=("1周",), status="4項目そろい"):
 
 def test_candidates_window():
     now = dt.datetime(2026, 12, 8, 10, 0, tzinfo=JST)
-    ps = [_pg(1, 1, "2026-12-08 10:02:00"), _pg(1, 2, "2026-12-08 10:30:00"), _pg(1, 3, "2026-12-08 10:39:00"),
-          _pg(1, 4, "2026-12-08 10:50:00"), _pg(2, 1, "2026-12-08 10:10:00"), _pg(2, 2, None)]
+    ps = [_pg(1, 1, "2026-12-08 10:02:00"), _pg(1, 2, "2026-12-08 10:20:00"), _pg(1, 3, "2026-12-08 10:29:00"),
+          _pg(1, 4, "2026-12-08 10:31:00"), _pg(2, 1, "2026-12-08 10:10:00"), _pg(2, 2, None)]
     got = [(p.stadium, p.race_number) for p in NT.candidates(ps, "2026-12-08", now)]
-    assert got == [(2, 1), (1, 2), (1, 3)]      # 3分未満・40分超・締切なしは入らない。締切の早い順
+    assert got == [(2, 1), (1, 2), (1, 3)]      # 3分未満・30分超・締切なしは入らない。締切の早い順
 
 
 def test_ready_needs_exhibition_and_original():
@@ -36,11 +36,8 @@ def test_ready_needs_exhibition_and_original():
     assert NT.ready(_pg(1, 1, None), _ex(boats, items=())) == "オリジナル展示まだ"
     assert NT.ready(_pg(3, 1, None), _ex(boats, items=())) is None   # 江戸川は展示だけでよい
     assert NT.ready(_pg(1, 1, None), _ex(boats)) is None
-    # 最後の見回りでは、展示・オリジナル展示が無くても予想する（出走3艇未満はだめ）
-    assert NT.ready(_pg(1, 1, None), None, last=True) is None
-    assert NT.ready(_pg(1, 1, None), _ex(boats, items=()), last=True) is None
     few = _pg(1, 1, None, [{"boat": b, "absent": b > 2} for b in range(1, 7)])
-    assert NT.ready(few, None, last=True) == "出走3艇未満"
+    assert NT.ready(few, _ex(boats)) == "出走3艇未満"
 
 
 def test_ex_note():
