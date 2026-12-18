@@ -113,7 +113,7 @@ def odds_txt(x):
 
 # ------------------------------------------------------------------ 1. レースを選ぶ
 st.markdown("### 🚤 ボートレース予想AI")
-page = st.radio("ページ", ["予想", "成績", "収支"], horizontal=True, label_visibility="collapsed")
+page = st.radio("ページ", ["予想", "成績", "収支", "シミュレーション"], horizontal=True, label_visibility="collapsed")
 if page == "成績":
     import perf_page
     perf_page.render()
@@ -121,6 +121,10 @@ if page == "成績":
 if page == "収支":
     import ledger_page
     ledger_page.render(firebase())
+    st.stop()
+if page == "シミュレーション":
+    import sim_page
+    sim_page.render(firebase())
     st.stop()
 c1, c2 = st.columns([1, 1])
 date = c1.date_input("日付", value=dt.datetime.now(JST).date())
@@ -391,6 +395,9 @@ if res:
         title = SET_LABEL[s.key] + (" ⭐おすすめ" if s.key == mark else "")
         with st.expander(title, expanded=(s.key == "ai")):
             st.markdown(set_html(s), unsafe_allow_html=True)
+            if not s.skipped and len(s.rows) and (has_odds or s.key == "ai"):
+                import sim_page
+                sim_page.panel(firebase(), key, s)
     if any(r.p < RC.SMALL_PROB for s in sets for _, r in s.rows.iterrows()):
         st.markdown("<div class='small'>（目安）…確率がとても小さい目は、少しのズレで適正オッズが大きく変わります。</div>", unsafe_allow_html=True)
 

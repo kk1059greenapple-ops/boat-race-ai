@@ -56,6 +56,10 @@ BOATRACE_NIGHTLY_DIR="$HOME/Library/Application Support/boat-race-ai-collector/r
 
 買った買い目を入れると、結果と払戻を Boatrace Open API から取って、的中率（レース単位）・回収率・収支を出します（`ledger_page.py`・`boatrace_ai/ledger.py`）。記録は Firebase の `v2/ledger/bets/` に1件ずつ、ユーザーの名前は `v2/ledger/users/` に保存します（名前を選ぶだけで、パスワードはありません）。アプリを開ける人は誰でも見て消せるので、下の「閲覧できる人を本人だけにする」を設定してください。
 
+## シミュレーション
+
+「予想」の買い目の下の「シミュレーション」ボタンで、予算と配分のしかたを決めて保存できます（実際には買いません）。保存したものは「シミュレーション」ページで、確定した払戻を使って回収率・的中率を出します（`sim_page.py`・`boatrace_ai/simulation.py`。保存先は Firebase の `v2/ledger/sims/`。ユーザーは収支ページと共通）。
+
 ## 秘密情報
 
 Firebase の URL・シークレットは `.streamlit/secrets.toml`（git に入れない）と Streamlit Cloud の Secrets、GitHub Actions の Secrets で扱います。形は `.streamlit/secrets.toml.example` を参照。

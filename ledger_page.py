@@ -1,4 +1,5 @@
-"""収支ページ（2026-12-18 持ち主の指示）。app.py から呼ぶ。計算と保存は boatrace_ai/ledger.py。"""
+"""収支ページ（2026-12-18 持ち主の指示）。app.py から呼ぶ。計算と保存は boatrace_ai/ledger.py。
+ユーザー選び・答え合わせ・一覧は、シミュレーションページ（sim_page.py）も使う。"""
 from __future__ import annotations
 
 import datetime as dt
@@ -15,6 +16,7 @@ from boatrace_ai.codes import STADIUMS
 FIRST_DAY = dt.date(2024, 1, 1)
 RELOAD_SEC = 60          # ほかの端末で入れた記録を取り込む間隔
 LIST_MAX = 50
+RACE = ("date", "stadium", "race_number")     # 的中率の数え方：同じレースは1つに数える
 TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
 
 
@@ -34,15 +36,19 @@ def _today() -> dt.date:
     return dt.datetime.now(L.JST).date()
 
 
-def _records(store) -> list[dict]:
+STATE = {L.PATH: "lg_records", L.SIMS: "sm_records"}      # 保存場所 → 画面で持つ名前
+
+
+def _records(store, path: str = L.PATH) -> list[dict]:
     s = st.session_state
     if store is not None and time.time() - s.get("lg_at", 0) > RELOAD_SEC:
-        s.lg_records, s.lg_users, s.lg_at = L.load_all(store), L.load_users(store), time.time()
+        s.lg_records, s.sm_records, s.lg_users = L.load_all(store), L.load_all(store, L.SIMS), L.load_users(store)
+        s.lg_at = time.time()
     s.setdefault("lg_users", [])
-    return s.setdefault("lg_records", [])
+    return s.setdefault(STATE[path], [])
 
 
-def _attach_results(store, records: list[dict]) -> None:
+def _attach_results(store, records: list[dict], path: str = L.PATH) -> None:
     """結果がまだの記録に結果を付ける。付いたら保存して、次からは取りに行かない。"""
     wait = [r for r in records if not r.get("result") and r["date"] <= _today().isoformat()]
     for date in sorted({r["date"] for r in wait}):
@@ -55,7 +61,7 @@ def _attach_results(store, records: list[dict]) -> None:
             if res:
                 r["result"] = res
                 if store is not None:
-                    L.save(store, r)
+                    L.save(store, r, path)
 
 
 def _on_add(store, user: str) -> None:
@@ -114,9 +120,9 @@ def _on_delete_user(store, user: dict) -> None:
     s = st.session_state
     try:
         if store is not None:
-            if any(r.get("user") == user["id"] for r in L.load_all(store)):   # ほかの端末で入れた記録が残っていないか
+            if any(r.get("user") == user["id"] for p in STATE for r in L.load_all(store, p)):   # ほかの端末で入れた記録が残っていないか
                 s.lg_at = 0
-                raise ValueError("この人の記録が残っているので削除できません。先に記録を削除してください。")
+                raise ValueError("この人の記録が残っているので削除できません。先に収支とシミュレーションの記録を削除してください。")
             L.delete_user(store, user["id"])
         s.lg_users = [x for x in s.lg_users if x["id"] != user["id"]]
         s.lg_msg = ("ok", f"「{user['name']}」を削除しました。")
@@ -124,8 +130,8 @@ def _on_delete_user(store, user: dict) -> None:
         s.lg_msg = _failed("削除", e)
 
 
-def _pick_user(store, records: list[dict]) -> str | None:
-    """誰の収支かを選ぶ。選んだ人は URL（?user=番号）に残し、開き直しても同じ人のままにする。"""
+def _pick_user(store, records: list[dict], label: str = "誰の収支？") -> str | None:
+    """誰の記録かを選ぶ。選んだ人は URL（?user=番号）に残し、開き直しても同じ人のままにする。"""
     s = st.session_state
     names = {u["id"]: u["name"] for u in s.lg_users}
     if any(r.get("user", L.NO_USER) not in names for r in records):
@@ -136,7 +142,7 @@ def _pick_user(store, records: list[dict]) -> str | None:
         if ids:
             q = st.query_params.get("user")
             s.lg_user = q if q in ids else ids[0]
-    user = st.selectbox("誰の収支？", ids, format_func=names.get, key="lg_user", filter_mode=None) if ids else None
+    user = st.selectbox(label, ids, format_func=names.get, key="lg_user", filter_mode=None) if ids else None
     if user and st.query_params.get("user") != user:
         st.query_params["user"] = user
     with st.expander("👤 ユーザーを追加・変更する", expanded=not ids):
@@ -146,17 +152,22 @@ def _pick_user(store, records: list[dict]) -> str | None:
         if me:
             st.text_input(f"「{me['name']}」の名前を変える", value=me["name"], key=f"lg_name_{me['id']}", max_chars=L.NAME_MAX)
             st.button("名前を変更", on_click=_on_rename, args=(store, me), width="stretch")
-            if not any(r.get("user") == me["id"] for r in records):
+            if not any(r.get("user") == me["id"] for p in STATE for r in _records(store, p)):
                 st.button(f"「{me['name']}」を削除（記録が無い人だけ）", on_click=_on_delete_user, args=(store, me), width="stretch")
     return user
 
 
-def _on_delete(store, rec_id: str) -> None:
+def _of_user(records: list[dict], user: str) -> list[dict]:
+    known = {u["id"] for u in st.session_state.lg_users}
+    return [r for r in records if (r.get("user") if r.get("user") in known else L.NO_USER) == user]
+
+
+def _on_delete(store, rec_id: str, path: str) -> None:
     s = st.session_state
     try:
         if store is not None:
-            L.delete(store, rec_id)
-        s.lg_records = [r for r in s.lg_records if r["id"] != rec_id]
+            L.delete(store, rec_id, path)
+        s[STATE[path]] = [r for r in s[STATE[path]] if r["id"] != rec_id]
         s.lg_msg = ("ok", "記録を削除しました。")
     except Exception as e:  # noqa: BLE001
         s.lg_msg = ("error", f"削除できませんでした。もう一度試してください。（{type(e).__name__}）")
@@ -175,10 +186,10 @@ def _signed(v: int) -> str:
     return f"<span class='{'good' if v > 0 else ''}'>{v:+,}円</span>" if v else "0円"
 
 
-def _group_table(d: pd.DataFrame, col: str, label: str) -> str:
-    h = (f"{TABLE}<tr><th>{label}</th><th class='num'>レース</th><th class='num'>的中率</th><th class='num'>回収率</th>"
+def _group_table(d: pd.DataFrame, col: str, label: str, by: tuple = RACE, unit: str = "レース") -> str:
+    h = (f"{TABLE}<tr><th>{label}</th><th class='num'>{unit}</th><th class='num'>的中率</th><th class='num'>回収率</th>"
          "<th class='num'>投資</th><th class='num'>払戻</th><th class='num'>収支</th></tr>")
-    rows = [(k, L.summarize(g)) for k, g in d.groupby(col)]
+    rows = [(k, L.summarize(g, by)) for k, g in d.groupby(col)]
     rows = sorted(rows, key=lambda x: x[0], reverse=True) if col == "month" else sorted(rows, key=lambda x: -x[1]["stake"])
     for k, s in rows:
         if s["races"]:
@@ -210,19 +221,23 @@ def _form(store, user: str) -> None:
     st.button("記録する", type="primary", width="stretch", on_click=_on_add, args=(store, user))
 
 
-def _summary(d: pd.DataFrame) -> None:
-    s = L.summarize(d)
+def _summary(d: pd.DataFrame, by: tuple = RACE, unit: str = "レース") -> None:
+    s = L.summarize(d, by)
     wait = int((~d.settled).sum())
     st.markdown(f"""<div class='card'><div class='label'>回収率</div><div class='big'>{_pct(s['roi'])}</div>
 <div>投資 {s['stake']:,}円 ／ 払戻 {s['payout']:,}円 ／ 収支 {_signed(s['profit'])}</div></div>
-<div class='card'><div class='label'>的中率（レース単位）</div><div class='big'>{_pct(s['hit_rate'])}</div>
-<div>{s['races']:,}レース中 {s['hit_races']:,}レース的中（買い目では {s['points']:,}点中 {s['hit_points']:,}点）</div></div>""", unsafe_allow_html=True)
+<div class='card'><div class='label'>的中率（{unit}単位）</div><div class='big'>{_pct(s['hit_rate'])}</div>
+<div>{s['races']:,}{unit}中 {s['hit_races']:,}{unit}的中（買い目では {s['points']:,}点中 {s['hit_points']:,}点）</div></div>""", unsafe_allow_html=True)
     notes = ["返還された分は、投資にも払戻にも入れていません。"]
     if wait:
         notes.append(f"結果待ちの{wait}件は、まだ計算に入れていません。")
     if d.assumed.any():
         notes.append(f"金額を入れていない買い目は、1点{L.ASSUMED}円として計算しています。")
     st.markdown(f"<div class='small'>{' '.join(notes)}</div>", unsafe_allow_html=True)
+
+
+def _at(ln: dict) -> str:
+    return f"・{ln['odds']:,.1f}倍" if ln.get("odds") else ""
 
 
 def _status(r) -> str:
@@ -233,19 +248,20 @@ def _status(r) -> str:
     return f"{'🎯 的中' if r.hit else '不的中'} {r.payout - r.stake:+,}円"
 
 
-def _list(store, d: pd.DataFrame, records: list[dict]) -> None:
+def _list(store, d: pd.DataFrame, records: list[dict], path: str = L.PATH) -> None:
     by_id = {r["id"]: r for r in records}
     for r in d.head(LIST_MAX).itertuples():
         rec = by_id[r.id]
-        with st.expander(f"{r.date[5:].replace('-', '/')} {r.place} {r.race_number}R {r.bet_type} {r.points}点　{_status(r)}"):
+        with st.expander(f"{r.date[5:].replace('-', '/')} {r.place} {r.race_number}R {rec.get('set_name') or r.bet_type} {r.points}点　{_status(r)}"):
             pays = ((rec.get("result") or {}).get("payouts") or {}).get(r.bet_type) or {}
-            tx = "　".join(f"{ln['combo']}（{ln['amount']:,}円）" if ln.get("amount") else ln["combo"] for ln in rec["lines"])
+            tx = "　".join(f"{ln['combo']}（{ln['amount']:,}円{_at(ln)}）" if ln.get("amount") else ln["combo"] for ln in rec["lines"])
             st.markdown(f"<div>{html.escape(tx)}</div><div class='small'>購入 {r.total:,}円{'（金額なしは100円で計算）' if r.assumed else ''}"
                         f"{f' ／ 返還 {r.refund:,}円' if r.refund else ''}{f' ／ 払戻 {r.payout:,}円' if r.settled else ''}</div>"
+                        + (f"<div class='small'>配分：{html.escape(rec['method'])}</div>" if rec.get("method") else "")
                         + (f"<div class='small'>結果：{'、'.join(f'{html.escape(k)}（{int(v):,}円）' for k, v in pays.items())}</div>" if pays else ""),
                         unsafe_allow_html=True)
             if st.checkbox("この記録を削除する", key=f"lg_c_{r.id}"):
-                st.button("削除（元に戻せません）", key=f"lg_d_{r.id}", on_click=_on_delete, args=(store, r.id))
+                st.button("削除（元に戻せません）", key=f"lg_d_{r.id}", on_click=_on_delete, args=(store, r.id, path))
     if len(d) > LIST_MAX:
         st.caption(f"新しい{LIST_MAX}件だけ表示しています（計算には{len(d):,}件全部が入っています）。")
 
@@ -269,8 +285,7 @@ def render(store) -> None:
     if not user:
         st.markdown("<div class='small'>名前を入れて「ユーザーを追加」を押すと、その人の収支を記録できます。</div>", unsafe_allow_html=True)
         return
-    known = {u["id"] for u in st.session_state.lg_users}
-    records = [r for r in records if (r.get("user") if r.get("user") in known else L.NO_USER) == user]
+    records = _of_user(records, user)
     if not records:
         st.markdown("<div class='small'>この人の記録はまだありません。</div>", unsafe_allow_html=True)
         return

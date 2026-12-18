@@ -21,6 +21,7 @@ import pandas as pd
 from .codes import STADIUMS
 
 PATH = "v2/ledger/bets"
+SIMS = "v2/ledger/sims"       # シミュレーション（実際には買っていない。形は収支の記録と同じ）
 USERS = "v2/ledger/users"
 NO_USER = "none"              # 人ごとに分ける前に入れた記録
 NAME_MAX = 20
@@ -136,15 +137,16 @@ def settle(rec: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 集計
-def table(records: list[dict]) -> pd.DataFrame:
-    rows = [dict({k: r[k] for k in ("id", "date", "stadium", "race_number", "bet_type", "created_at")}, month=r["date"][:7],
+def table(records: list[dict], extra: tuple[str, ...] = ()) -> pd.DataFrame:
+    rows = [dict({k: r[k] for k in ("id", "date", "stadium", "race_number", "bet_type", "created_at") + extra}, month=r["date"][:7],
                  place=STADIUMS[r["stadium"]][0], **settle(r)) for r in records]
     d = pd.DataFrame(rows)
     return d.sort_values(["date", "created_at"], ascending=False).reset_index(drop=True) if len(d) else d
 
 
-def summarize(d: pd.DataFrame) -> dict:
-    """結果が出た記録だけの合計。的中率はレース単位（同じレースを何件に分けて入れても1レース）。全部返還のレースは数えない。"""
+def summarize(d: pd.DataFrame, by: tuple[str, ...] = ("date", "stadium", "race_number")) -> dict:
+    """結果が出た記録だけの合計。的中率はレース単位（同じレースを何件に分けて入れても1レース）。by=("id",) なら1件ごと。
+    全部返還のレースは数えない。"""
     z = {"races": 0, "hit_races": 0, "points": 0, "hit_points": 0, "stake": 0, "payout": 0, "profit": 0,
          "hit_rate": None, "point_rate": None, "roi": None}
     if d.empty:
@@ -152,7 +154,7 @@ def summarize(d: pd.DataFrame) -> dict:
     s = d[d.settled & (d.stake > 0)]
     if s.empty:
         return z
-    g = s.groupby(["date", "stadium", "race_number"]).hit.any()
+    g = s.groupby(list(by)).hit.any()
     z.update(races=len(g), hit_races=int(g.sum()), points=int(s.live_points.sum()), hit_points=int(s.hit_points.sum()),
              stake=int(s.stake.sum()), payout=int(s.payout.sum()))
     z.update(profit=z["payout"] - z["stake"], hit_rate=z["hit_races"] / z["races"], point_rate=z["hit_points"] / z["points"],
@@ -161,19 +163,19 @@ def summarize(d: pd.DataFrame) -> dict:
 
 
 # ---------------------------------------------------------------- 保存
-def load_all(store) -> list[dict]:
-    d = store.get(PATH) or {}
+def load_all(store, path: str = PATH) -> list[dict]:
+    d = store.get(path) or {}
     return [r for r in d.values() if isinstance(r, dict) and r.get("lines")]
 
 
-def save(store, rec: dict) -> None:
-    store.put(f"{PATH}/{rec['id']}", rec)
+def save(store, rec: dict, path: str = PATH) -> None:
+    store.put(f"{path}/{rec['id']}", rec)
 
 
-def delete(store, rec_id: str) -> None:
+def delete(store, rec_id: str, path: str = PATH) -> None:
     if not re.fullmatch(r"[0-9a-f-]+", rec_id):        # 空だと全部消えるので、番号の形だけ通す
         raise ValueError("記録の番号が正しくありません")
-    store.delete(f"{PATH}/{rec_id}")
+    store.delete(f"{path}/{rec_id}")
 
 
 # ---------------------------------------------------------------- ユーザー

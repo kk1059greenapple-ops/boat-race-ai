@@ -77,7 +77,7 @@ def test_summary_counts_a_race_once():
 class Fake:
     """パスごとの入れ物（Firebase の代わり）。"""
     def __init__(self):
-        self.t = {L.PATH: {}, L.USERS: {}}
+        self.t = {L.PATH: {}, L.USERS: {}, L.SIMS: {}}
 
     @property
     def d(self):
