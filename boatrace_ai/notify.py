@@ -1,4 +1,4 @@
-"""条件に合うレースを見つけて Discord で知らせる（2026-12-08 持ち主の指示。12-18 に LINE から切り替え）。GitHub Actions で20分ごとに動かす。
+"""条件に合うレースを見つけて Discord で知らせる（2026-12-08 持ち主の指示）。GitHub Actions で20分ごとに動かす。
 
 条件：AIのおすすめ 6点 か 10点 で、「AIの確率の合計（的中確率）60%以上」かつ「合成オッズ1.5倍以上」。
 - 締切まで MIN_LEFT〜WINDOW 分のレースだけを見る（出走表は GitHub 上の Boatrace Open API）。
@@ -8,9 +8,8 @@
   （2026-12-16 持ち主の指示。前は締切前の最後の見回りで、無いまま予想して知らせていた）。
 - 展示がそろって判定したレースは data/notify/ の judged に記録し、もう読みに行かない（boaters の負担を増やさない）。
 - 知らせたレースは data/notify/ に記録し、同じレースは2回知らせない。
-- Mac では GitHub の discord.yml を起動して Discord に送る（LINE_VIA_GITHUB=1。名前は LINE の時のまま）。
-- LINE（今は自動では使わない）は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
-  無い時は送らずに画面（ログ）に出すだけ。
+- 送る時は GitHub の discord.yml を起動する（NOTIFY_VIA_GITHUB=1 の時）。ウェブフックの URL は GitHub の Secrets にだけ置く。
+  NOTIFY_VIA_GITHUB が無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
 - 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
   万舟確率と万舟確率特化が両方 MANSHU_MIN（20%）以上のレースも同じように知らせる（12-08 の指示、12-16 に万舟確率も条件に）。条件Bは20%以上が前提なので、1レース1通にまとめる。
@@ -49,7 +48,6 @@ MANSHU_MIN = 0.20     # 万舟確率（AI）と万舟確率特化（オッズ込
 NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
 GITHUB_REPO = "kk1059greenapple-ops/boat-race-ai"
 APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
-LINE_PUSH = "https://api.line.me/v2/bot/message/push"
 
 log = logging.getLogger("boatrace_ai.notify")
 _MO_MODEL = None
@@ -190,29 +188,20 @@ def gh_path() -> str | None:
     return None
 
 
-def send_line(text: str) -> bool:
-    token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
-    if (not token or not to) and os.environ.get("LINE_VIA_GITHUB") == "1":
-        # Mac で動く時：ウェブフックの URL を Mac に置かず、GitHub の discord.yml（Secrets を持つ）に Discord へ送ってもらう
-        # 2000文字を超える文は discord.yml が分けて送る（2026-12-18 LINE から切り替え。line.yml は残してあるが呼ばない）
-        gh = gh_path()
-        if gh is None:
-            log.error("Discord の送信を GitHub に頼めませんでした：gh コマンドが見つかりません")
-            return False
-        r = subprocess.run([gh, "workflow", "run", "discord.yml", "--repo", GITHUB_REPO, "-f", f"text={text}"],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            log.error("Discord の送信を GitHub に頼めませんでした：%s", r.stderr[:200])
-        return r.returncode == 0
-    if not token or not to:
-        print("（LINE の設定が無いので送らずに表示）\n" + text)
+def send(text: str) -> bool:
+    """GitHub の discord.yml（ウェブフックの URL を Secrets に持つ）に Discord へ送ってもらう。2000文字を超える文は discord.yml が分ける。"""
+    if os.environ.get("NOTIFY_VIA_GITHUB") != "1":
+        print("（NOTIFY_VIA_GITHUB=1 が無いので送らずに表示）\n" + text)
         return False
-    r = requests.post(LINE_PUSH, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                      json={"to": to, "messages": [{"type": "text", "text": text[:4900]}]}, timeout=20)
-    if r.status_code >= 400:
-        log.error("LINE に送れませんでした：%s %s", r.status_code, r.text[:200])
+    gh = gh_path()
+    if gh is None:
+        log.error("Discord の送信を GitHub に頼めませんでした：gh コマンドが見つかりません")
         return False
-    return True
+    r = subprocess.run([gh, "workflow", "run", "discord.yml", "--repo", GITHUB_REPO, "-f", f"text={text}"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        log.error("Discord の送信を GitHub に頼めませんでした：%s", r.stderr[:200])
+    return r.returncode == 0
 
 
 def state_path(date: str) -> str:
@@ -270,7 +259,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         except (fetch.FetchStopped, requests.RequestException) as e:
             log.error("boaters から読めませんでした（%s）。今回はここで止めます", e)
             if not st.get("warned") and not dry_run:
-                send_line(f"【お知らせ】boaters から展示・オッズが読めませんでした（{now:%H:%M}）。今日の条件の通知が止まっているかもしれません。")
+                send(f"【お知らせ】boaters から展示・オッズが読めませんでした（{now:%H:%M}）。今日の条件の通知が止まっているかもしれません。")
                 st["warned"], changed = True, True
             break
         if len(odds) < 3:
@@ -289,11 +278,11 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
                      "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
             if manshu_hit(mo, conds, pr.manshu):
                 text = manshu_message(pg, closed, mo, conds, ex, pr.manshu)
-                ok = send_line(text) if not dry_run else (print(text) or False)
+                ok = send(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
                     sent += 1
                 if not dry_run:
-                    st["sent_manshu"][key] = {"at": now.isoformat(timespec="minutes"), "mo": mo, "conds": conds, "line": ok}
+                    st["sent_manshu"][key] = {"at": now.isoformat(timespec="minutes"), "mo": mo, "conds": conds, "ok": ok}
                     changed = True
         if key in st["sent"]:
             continue
@@ -302,11 +291,11 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         if not hits:
             continue
         text = message(pg, ex, closed, hits, dt.datetime.fromtimestamp(t, JST))
-        ok = send_line(text) if not dry_run else (print(text) or False)
+        ok = send(text) if not dry_run else (print(text) or False)
         if ok or dry_run:
             sent += 1
         if not dry_run:
-            st["sent"][key] = {"at": now.isoformat(timespec="minutes"), "hits": hits, "line": ok}
+            st["sent"][key] = {"at": now.isoformat(timespec="minutes"), "hits": hits, "ok": ok}
             changed = True
     if changed:
         save_state(date, st)
@@ -322,9 +311,9 @@ def main(argv=None):
     ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
     a = ap.parse_args(argv)
     if a.cmd == "send":
-        return 0 if send_line(os.environ.get("TEXT", "")) else 1
+        return 0 if send(os.environ.get("TEXT", "")) else 1
     if a.cmd == "test":
-        ok = send_line("【テスト送信です】ボートレースAIの通知の見本です（実際のレースではありません）。\n\n"
+        ok = send("【テスト送信です】ボートレースAIの通知の見本です（実際のレースではありません）。\n\n"
                        "▼ 万舟特化20%以上・条件A/Bの時\n【万舟特化 27%】びわこ 9R（締切 15:05）\n"
                        "万舟の条件Aにも当てはまります\n\n"
                        "▼ 的中確率60%以上・合成1.5倍以上の時\n【条件に合うレース】びわこ 9R（締切 15:05）\n"

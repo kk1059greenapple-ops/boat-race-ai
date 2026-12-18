@@ -72,10 +72,9 @@ def test_check_sets_condition():
     assert NT.check_sets(_combos(0.50, 10.0)) == []     # 確率 50% → 合わない
 
 
-def test_send_line_without_settings_does_not_send(monkeypatch, capsys):
-    monkeypatch.delenv("LINE_CHANNEL_ACCESS_TOKEN", raising=False)
-    monkeypatch.delenv("LINE_USER_ID", raising=False)
-    assert NT.send_line("テスト") is False
+def test_send_without_settings_does_not_send(monkeypatch, capsys):
+    monkeypatch.delenv("NOTIFY_VIA_GITHUB", raising=False)
+    assert NT.send("テスト") is False
     assert "テスト" in capsys.readouterr().out
 
 
@@ -106,12 +105,11 @@ def test_gh_path_found_without_path(monkeypatch):
 
 def test_send_via_github_calls_discord(monkeypatch):
     calls = []
-    monkeypatch.delenv("LINE_CHANNEL_ACCESS_TOKEN", raising=False)
-    monkeypatch.setenv("LINE_VIA_GITHUB", "1")
+    monkeypatch.setenv("NOTIFY_VIA_GITHUB", "1")
     monkeypatch.setattr(NT, "gh_path", lambda: "gh")
     monkeypatch.setattr(NT.subprocess, "run", lambda cmd, **k: calls.append(cmd) or NT.subprocess.CompletedProcess(cmd, 0, "", ""))
-    assert NT.send_line("あ" * 5000) is True
-    assert "discord.yml" in calls[0] and "line.yml" not in calls[0] and calls[0][-1] == "text=" + "あ" * 5000
+    assert NT.send("あ" * 5000) is True
+    assert "discord.yml" in calls[0] and calls[0][-1] == "text=" + "あ" * 5000
 
 
 def _discord():

@@ -1,4 +1,4 @@
-# Discord に通知を送るだけ。Mac で動く runner → boatrace_ai/notify.py が通知を見つけた時に起動する（2026-12-18 LINE から切り替え）。
+# Discord に通知を送るだけ。Mac で動く runner → boatrace_ai/notify.py が通知を見つけた時に起動する（2026-12-18）。
 # ウェブフックの URL は Secrets の DISCORD_WEBHOOK_URL にだけ置く。公開リポジトリなので、URL もエラーの詳細もログに出さない。
 name: discord
 on:

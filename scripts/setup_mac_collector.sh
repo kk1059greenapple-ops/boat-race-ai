@@ -59,7 +59,7 @@ cat > "$PLIST" <<EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
-    <key>LINE_VIA_GITHUB</key><string>1</string>
+    <key>NOTIFY_VIA_GITHUB</key><string>1</string>
   </dict>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>300</integer>

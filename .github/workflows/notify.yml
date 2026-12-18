@@ -1,14 +1,14 @@
 # 普段は runner（1日中動く係）が見回りをする。ここは手で動かす時（テスト送信など）だけ使う。
 # 20分ごと（日本時間 7:00〜21:40）：締切まで40分以内のレースで、展示・オリジナル展示が出ていれば予想し、
-# AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら LINE で知らせる（2026-12-08 持ち主の指示）。
-# LINE のトークンと送り先は、リポジトリの Secrets（LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID）に持ち主が入れる。
+# AIのおすすめ 6点か10点で「的中確率60%以上・合成オッズ1.5倍以上」なら Discord で知らせる（2026-12-08 持ち主の指示）。
+# 送るのは discord.yml（ウェブフックの URL は Secrets の DISCORD_WEBHOOK_URL）。
 # GitHub の定期実行は、混んでいる時に数分〜10分ほど遅れることがある。
 name: notify
 on:
   workflow_dispatch:
     inputs:
       test:
-        description: "LINE にテストのメッセージを1通送るだけ"
+        description: "Discord にテストのメッセージを1通送るだけ"
         type: boolean
         default: false
 concurrency:
@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -29,8 +30,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: check races and notify
         env:
-          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
-          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NOTIFY_VIA_GITHUB: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python -m boatrace_ai.notify ${{ inputs.test && 'test' || 'run' }}
       - name: commit
         run: |

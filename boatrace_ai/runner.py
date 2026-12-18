@@ -2,7 +2,7 @@
 
 boaters が GitHub Actions を断るようになった（2026-12-08 22:44）ので、持ち主の Mac の launchd で動かす
 （scripts/setup_mac_collector.sh）。Mac が起きている時だけ動く。通知は Mac に秘密の値を置かず、
-GitHub の discord.yml を起動して Discord に送る（LINE_VIA_GITHUB=1）。GitHub で動かす時は runner.yml。
+GitHub の discord.yml を起動して Discord に送る（NOTIFY_VIA_GITHUB=1）。GitHub で動かす時は runner.yml。
 
 GitHub の時刻指定の実行は、遅れたり飛ばされたりする（2026-12-08、20分ごとの通知が1日1回しか動かなかった）。
 そこで1回起動したら中で時刻を見ながら次の順に続けて動き、終わる前に次の回を起動してつなぐ。

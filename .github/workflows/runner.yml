@@ -34,8 +34,8 @@ jobs:
       - name: run all day
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
-          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NOTIFY_VIA_GITHUB: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python -m boatrace_ai.runner --minutes 335
       - name: start the next run
         if: ${{ always() }}
