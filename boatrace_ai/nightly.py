@@ -305,7 +305,7 @@ def predict_day(date: str, records: list[tuple], odds: dict | None, assets: P.As
         race.update(predicted=True, has_odds=bool(o), entry=json.dumps({str(b): int(c) for b, c in entry.items()}),
                     manshu=pr.manshu, manshu_tier=pr.manshu_tier, favorite=pr.favorite,
                     favorite_win=float(pr.win.max()), popular_favorite=RC.popular_favorite(o),
-                    history_date=assets.snapshot["last_date"], original_used=pr.original_used,
+                    history_date=assets.snapshot["last_date"], original_used=pr.original_used, stadium_adjust=pr.stadium_adjust,
                     original_status=ex.original_status)
         for b in range(1, 7):
             race[f"win{b}"] = float(pr.win.get(b, 0.0))

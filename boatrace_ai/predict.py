@@ -14,6 +14,7 @@ import pandas as pd
 
 from . import features as F
 from . import original_adjust as OA
+from . import stadium_adjust as SA
 from .dataset import KEY
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +28,7 @@ class Assets:
     stadium_ex_mean: dict
     settings: dict
     original_adjust: dict | None = None   # オリジナル展示で直す係数（無ければ直さない）
+    stadium_adjust: dict | None = None    # 場ごとの1号艇の1着率の補正（無ければ直さない）
 
 
 def load_assets(model_file: str = "phase3_model.pkl") -> Assets:
@@ -34,7 +36,7 @@ def load_assets(model_file: str = "phase3_model.pkl") -> Assets:
     snap = pickle.load(open(os.path.join(MODELS, "history_snapshot.pkl"), "rb"))
     sem = json.load(open(os.path.join(MODELS, "stadium_ex_mean.json")))
     settings = json.load(open(os.path.join(ROOT, "config", "settings.json"), encoding="utf-8"))
-    return Assets(model, snap, {int(k): v for k, v in sem["mean"].items()}, settings, OA.load())
+    return Assets(model, snap, {int(k): v for k, v in sem["mean"].items()}, settings, OA.load(), SA.load())
 
 
 PROGRAM_COLS = ["racer_number", "racer_name", "racer_class", "age", "weight", "f_count", "l_count", "avg_st",
@@ -91,6 +93,7 @@ class Prediction:
     favorite: int               # 本命＝1着確率が一番高い艇
     entry: dict
     original_used: bool = False   # オリジナル展示で確率を直したか
+    stadium_adjust: float = 0.0   # 場ごとの補正で1号艇の1着率の logit に足した量（0＝直していない）
 
 
 def _logit(x):
@@ -115,6 +118,7 @@ def predict(assets: Assets, program, exhibition, entry: dict[int, int]) -> Predi
     used = False
     if assets.original_adjust and exhibition is not None:
         C, used = OA.adjust_race(C, exhibition.boats, program.stadium, assets.original_adjust)
+    C, st_off = SA.adjust_race(C, program.stadium, assets.stadium_adjust)
     C["combo"] = C.b1.astype(str) + "-" + C.b2.astype(str) + "-" + C.b3.astype(str)
     mc = assets.settings["manshu_calibration"]
     raw = float((C.p * q).sum())
@@ -124,4 +128,4 @@ def predict(assets: Assets, program, exhibition, entry: dict[int, int]) -> Predi
     win = C.groupby("b1").p.sum()
     tech = m.predict_tech_combo(X)
     C = C.sort_values("p", ascending=False).reset_index(drop=True)[["b1", "b2", "b3", "combo", "p"]]
-    return Prediction(C, win, tech, man, tier, int(win.idxmax()), dict(entry), used)
+    return Prediction(C, win, tech, man, tier, int(win.idxmax()), dict(entry), used, st_off)

@@ -10,7 +10,8 @@
   2. 補正の期間で、120通りの補正（べき乗の a）と万舟確率の補正（ロジスティック）をやり直し、config/settings.json に書く
   3. 5段階の区切りは設定ファイルの固定の値のまま。補正の期間での各段階の割合と実際の万舟率を報告に書いて確認する
   4. 過去成績のスナップショットを作り直す（scripts/build_app_assets.py）
-  5. reports/monthly/YYYY-MM.md に結果を書く
+  5. 場ごとの1号艇の1着率の補正（models/stadium_adjust.json）を、新しいAIで決め直す（古いAIの補正を残すと二重に直してしまう）
+  6. reports/monthly/YYYY-MM.md に結果を書く
 使い方: .venv/bin/python scripts/monthly_retrain.py [--until YYYY-MM-DD]
 """
 import argparse, datetime as dt, json, os, pickle, subprocess, sys, time
@@ -23,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from boatrace_ai.dataset import KEY  # noqa: E402
+from boatrace_ai import stadium_adjust as SA  # noqa: E402
 from boatrace_ai.model import RaceModel  # noqa: E402
 from boatrace_ai.nightly import JST  # noqa: E402
 from build_features import build_features  # noqa: E402
@@ -110,7 +112,17 @@ for k, lab in enumerate(tiers["labels"]):
 w("\n目安：一番上・一番下がそれぞれ3%くらい、段階が上がるほど実際の万舟率が上がっていれば、区切りはそのままでよい。"
   "大きくずれていたら持ち主に報告して、区切りを決め直すか相談する。\n")
 
+# 場ごとの1号艇の1着率の補正（補正の期間の、新しいAIの予想と実際から）
+one = win[win.b1 == 1].merge(C.drop_duplicates("rid")[["rid"] + KEY], on="rid")
+sa_from = until - pd.Timedelta(days=SA.DAYS - 1)
+sa = SA.fit(one[one.race_date >= sa_from])
+w("## 4. 場ごとの1号艇の1着率の補正\n")
+w("| 場 | レース数 | AI | 実際 | 直すか |\n|---|---|---|---|---|")
+for k, v in sa.items():
+    w(f"| {k} | {v['races']:,} | {pct(v['predicted'])} | {pct(v['actual'])} | {'直す' if v['use'] else '-'} |")
+
 # 書き出し
+SA.save(sa, str(max(sa_from, T2).date()), str(until.date()), dt.datetime.now(JST).isoformat(timespec="seconds"))
 pickle.dump(m, open(os.path.join(ROOT, "models/phase3_model.pkl"), "wb"))
 S["combo_calibration"]["a"] = round(float(a), 4)
 S["manshu_calibration"]["coef"] = round(float(lr.coef_[0][0]), 4)

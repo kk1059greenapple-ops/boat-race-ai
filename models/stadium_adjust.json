@@ -1,0 +1,200 @@
+{
+ "_説明": "場ごとの1号艇の1着率の補正（logit に足す量）。use が true の場だけ使う。boatrace_ai/stadium_adjust.py 参照",
+ "fit_from": "2026-06-21",
+ "fit_to": "2026-12-17",
+ "made_at": "2026-12-18T18:38:59+09:00",
+ "stadiums": {
+  "1": {
+   "offset": 0.0347,
+   "z": 0.58,
+   "races": 1063,
+   "predicted": 0.499,
+   "actual": 0.5071,
+   "use": false
+  },
+  "2": {
+   "offset": -0.2618,
+   "z": -4.51,
+   "races": 1190,
+   "predicted": 0.4758,
+   "actual": 0.416,
+   "use": true
+  },
+  "3": {
+   "offset": -0.0088,
+   "z": -0.15,
+   "races": 1066,
+   "predicted": 0.4712,
+   "actual": 0.469,
+   "use": false
+  },
+  "4": {
+   "offset": -0.1318,
+   "z": -2.23,
+   "races": 1101,
+   "predicted": 0.4633,
+   "actual": 0.4323,
+   "use": true
+  },
+  "5": {
+   "offset": -0.0193,
+   "z": -0.33,
+   "races": 1166,
+   "predicted": 0.5499,
+   "actual": 0.5455,
+   "use": false
+  },
+  "6": {
+   "offset": 0.0637,
+   "z": 1.05,
+   "races": 1080,
+   "predicted": 0.5318,
+   "actual": 0.5463,
+   "use": false
+  },
+  "7": {
+   "offset": -0.0431,
+   "z": -0.69,
+   "races": 1002,
+   "predicted": 0.5937,
+   "actual": 0.5838,
+   "use": false
+  },
+  "8": {
+   "offset": 0.0483,
+   "z": 0.85,
+   "races": 1282,
+   "predicted": 0.5868,
+   "actual": 0.5975,
+   "use": false
+  },
+  "9": {
+   "offset": -0.0363,
+   "z": -0.63,
+   "races": 1217,
+   "predicted": 0.5734,
+   "actual": 0.5653,
+   "use": false
+  },
+  "10": {
+   "offset": -0.0239,
+   "z": -0.42,
+   "races": 1187,
+   "predicted": 0.532,
+   "actual": 0.5265,
+   "use": false
+  },
+  "11": {
+   "offset": 0.0739,
+   "z": 1.3,
+   "races": 1219,
+   "predicted": 0.549,
+   "actual": 0.566,
+   "use": false
+  },
+  "12": {
+   "offset": -0.1139,
+   "z": -1.9,
+   "races": 1107,
+   "predicted": 0.5839,
+   "actual": 0.5583,
+   "use": false
+  },
+  "13": {
+   "offset": 0.0508,
+   "z": 0.93,
+   "races": 1399,
+   "predicted": 0.5856,
+   "actual": 0.5969,
+   "use": false
+  },
+  "14": {
+   "offset": 0.0428,
+   "z": 0.73,
+   "races": 1130,
+   "predicted": 0.5041,
+   "actual": 0.5142,
+   "use": false
+  },
+  "15": {
+   "offset": -0.0791,
+   "z": -1.31,
+   "races": 1051,
+   "predicted": 0.575,
+   "actual": 0.5566,
+   "use": false
+  },
+  "16": {
+   "offset": -0.4051,
+   "z": -6.97,
+   "races": 1119,
+   "predicted": 0.6012,
+   "actual": 0.5067,
+   "use": true
+  },
+  "17": {
+   "offset": 0.0664,
+   "z": 1.11,
+   "races": 1099,
+   "predicted": 0.5744,
+   "actual": 0.5896,
+   "use": false
+  },
+  "18": {
+   "offset": -0.2009,
+   "z": -3.53,
+   "races": 1232,
+   "predicted": 0.6397,
+   "actual": 0.595,
+   "use": true
+  },
+  "19": {
+   "offset": 0.0397,
+   "z": 0.68,
+   "races": 1200,
+   "predicted": 0.6119,
+   "actual": 0.6208,
+   "use": false
+  },
+  "20": {
+   "offset": -0.0559,
+   "z": -0.96,
+   "races": 1132,
+   "predicted": 0.5883,
+   "actual": 0.5751,
+   "use": false
+  },
+  "21": {
+   "offset": 0.0516,
+   "z": 0.84,
+   "races": 1065,
+   "predicted": 0.6081,
+   "actual": 0.6197,
+   "use": false
+  },
+  "22": {
+   "offset": 0.012,
+   "z": 0.21,
+   "races": 1274,
+   "predicted": 0.5899,
+   "actual": 0.5926,
+   "use": false
+  },
+  "23": {
+   "offset": -0.0109,
+   "z": -0.18,
+   "races": 1145,
+   "predicted": 0.5649,
+   "actual": 0.5624,
+   "use": false
+  },
+  "24": {
+   "offset": 0.0464,
+   "z": 0.8,
+   "races": 1239,
+   "predicted": 0.6193,
+   "actual": 0.6295,
+   "use": false
+  }
+ }
+}

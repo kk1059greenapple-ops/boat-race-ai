@@ -50,7 +50,8 @@ def _assets(version: tuple):
 def assets():
     """モデル・過去成績のファイルが毎晩・毎月の処理で更新されたら読み直す。"""
     files = ["phase3_model.pkl", "history_snapshot.pkl", "stadium_ex_mean.json"]
-    extra = [os.path.join(P.ROOT, "config", "settings.json"), os.path.join(P.MODELS, "original_adjust.json")]
+    extra = [os.path.join(P.ROOT, "config", "settings.json"), os.path.join(P.MODELS, "original_adjust.json"),
+             os.path.join(P.MODELS, "stadium_adjust.json")]
     return _assets(tuple(os.path.getmtime(os.path.join(P.MODELS, f)) for f in files)
                    + tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in extra))
 
@@ -314,6 +315,9 @@ if res:
     st.markdown("<div class='small'>" + ("✅ オリジナル展示（1周・回り足・直線など）を確率に反映しています（途中経過版）"
                 if getattr(pred, "original_used", False) else "オリジナル展示が無いので、反映していません")
                 + "</div>", unsafe_allow_html=True)
+    if getattr(pred, "stadium_adjust", 0.0):
+        st.markdown("<div class='small'>✅ この場は1号艇の1着率が実際とずれやすいので、最近の結果に合わせて"
+                    + ("下げて" if pred.stadium_adjust < 0 else "上げて") + "あります</div>", unsafe_allow_html=True)
 
     # 4-2. 本命
     fav = pred.favorite
