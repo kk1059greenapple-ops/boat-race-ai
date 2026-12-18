@@ -101,7 +101,7 @@ PAYOUT_KEYS = {"trifecta": "3t", "trio": "3f", "exacta": "2t", "quinella": "2f",
 
 
 def live_race(state: dict, stadium: int, race_number: int) -> tuple[dict, bool] | None:
-    """結果のページ → (Open API の結果1レース分の形, 確定したか)。まだ払戻が無ければ None。シミュレーションの当日の答え合わせ用。
+    """結果のページ → (Open API の結果1レース分の形, 確定したか)。まだ払戻が無ければ None。収支・シミュレーションの当日の答え合わせ用。
     boaters は払戻を先に出し（締切の約10分後）、着順は後から入る（約25分後）。着順がそろうまでは F・L・欠場の返還が
     分からないので「確定」にしない。中止は boats・payouts が空で、確定。"""
     res = next((v for k, v in state.items() if k.startswith("CrawledRaceResult:") and isinstance(v, dict)), None)

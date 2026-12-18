@@ -4,88 +4,17 @@
 答え合わせ・ユーザー選び・一覧は収支ページ（ledger_page.py）のものを使う。"""
 from __future__ import annotations
 
-import datetime as dt
-import logging
-import time
-
 import numpy as np
 import streamlit as st
 
 import ledger_page as LP
 from boatrace_ai import ledger as L
-from boatrace_ai import results_boaters as RBS
 from boatrace_ai import simulation as S
 from boatrace_ai.boat_colors import combo_html
 
 SET_NAMES = {"ai": "AIのおすすめ", "honmei": "本命", "chuana": "中穴", "manshu": "万舟"}
 ONE = ("id",)            # 的中率の数え方：同じレースでも、保存した1件ごとに数える
 BUDGET = 10000
-LIVE_FROM = 8 * 60       # 締切から何秒たったら boaters に結果を見に行くか（払戻は約10分後に載る）
-LIVE_EVERY = 2 * 60      # 同じレースを見に行く間隔（締切から1時間まで）
-LIVE_LATER = 30 * 60     # それより後の間隔
-LIVE_MAX = 5             # 1回に見るレースの数（2秒以上あけて1つずつ行くので、待たせすぎないため）
-
-log = logging.getLogger("boatrace_ai.sim_page")
-
-
-@st.cache_data(ttl=600, max_entries=10, show_spinner=False)
-def _closed(date: str) -> dict:
-    """(場, R) → 締切の時刻（秒）。"""
-    j = LP.N.open_api_json("programs", date)
-    return {(int(x["race_stadium_number"]), int(x["race_number"])):
-            dt.datetime.strptime(x["race_closed_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=L.JST).timestamp()
-            for x in (j or {}).get("programs", []) if x.get("race_closed_at")}
-
-
-@st.cache_data(ttl=LIVE_LATER, max_entries=500, show_spinner=False)
-def _live(date: str, stadium: int, race_number: int, slot: int):
-    """boaters の結果。slot（時間の区切り）が同じ間は、誰が何回開いても取り直さない。"""
-    try:
-        return RBS.fetch_live(date, stadium, race_number)
-    except Exception as e:  # noqa: BLE001  取れない時も、次の区切りまで取り直さない
-        log.warning("%s %s-%s: %s", date, stadium, race_number, e)
-        return None
-
-
-def _live_update(store, records: list[dict], now: float) -> bool:
-    """締切を過ぎた結果待ち・速報の記録に、boaters の結果を付ける。変わったら True。昨日より前は Open API に任せる。"""
-    first = (LP._today() - dt.timedelta(days=1)).isoformat()
-    races: dict[tuple, list[dict]] = {}
-    for r in records:
-        if L.waiting(r) and first <= r["date"] <= LP._today().isoformat():
-            races.setdefault((r["date"], r["stadium"], r["race_number"]), []).append(r)
-    due = []
-    for k in races:
-        try:
-            at = _closed(k[0]).get(k[1:])
-        except Exception:  # noqa: BLE001
-            at = None
-        if at and now >= at + LIVE_FROM:
-            due.append((at, k))
-    changed = False
-    # 終わったばかりのレースから
-    for at, k in sorted(due, reverse=True)[:LIVE_MAX]:
-        live = _live(*k, int(now // (LIVE_EVERY if now - at < 3600 else LIVE_LATER)))
-        for r in races[k]:
-            res = L.live_result(live, r, LP._today())
-            if res and res != r.get("result"):
-                r["result"], changed = res, True
-                if store is not None:
-                    L.save(store, r, L.SIMS)
-    return changed
-
-
-@st.fragment(run_every=60)
-def _watch(store, records: list[dict]) -> None:
-    """開いている間、1分ごとに結果待ちのレースを見る。結果が付いたらページ全体を出し直す。"""
-    try:
-        changed = _live_update(store, records, time.time())
-    except Exception as e:  # noqa: BLE001
-        st.caption(f"結果を保存できませんでした。1分後にやり直します。（{type(e).__name__}）")
-        return
-    if changed:
-        st.rerun()
-    st.markdown("<div class='small'>結果待ちのレースは、締切の約10分後から自動で確かめます（このページを開いている間）。</div>", unsafe_allow_html=True)
 
 
 def _toggle(k: str) -> None:
@@ -196,12 +125,7 @@ def render(store) -> None:
         LP._attach_results(store, records, L.SIMS)
     except Exception as e:  # noqa: BLE001
         st.warning(f"結果は計算できましたが、保存できませんでした。次に開いた時にやり直します。（{type(e).__name__}）")
-    today_wait = [r for r in records if L.waiting(r) and r["date"] >= (LP._today() - dt.timedelta(days=1)).isoformat()]
-    if today_wait:
-        _watch(store, today_wait)
-    if any(r.get("result") and L.waiting(r) for r in records):
-        st.markdown("<div class='small'>（速報）…払戻が出たばかりのレースです。フライングや欠場の返還は、着順が出てから直します。</div>",
-                    unsafe_allow_html=True)
+    LP._live_section(store, records, L.SIMS)
     d = L.table(records, ("set_name", "method"))
     d["count"] = d.points.astype(str) + "点"
     c1, c2 = st.columns(2)

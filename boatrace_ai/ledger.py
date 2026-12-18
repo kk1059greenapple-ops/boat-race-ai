@@ -5,8 +5,8 @@
 - 保存先は Firebase の v2/ledger/bets/{id}。1件ずつ書くので、別の端末で入れた記録を消さない。
 - 人ごとに分ける（2026-12-18 持ち主の指示）：v2/ledger/users/{id} に {"id", "name"}。記録の "user" がその id。
   パスワードは無いので、名前を選べば誰の記録でも見られる。
-- 結果と払戻は Boatrace Open API（GitHub 上の公開データ。全部の買い方の払戻がある）。収支の記録では boaters に行かない。
-  シミュレーションだけは、当日の結果を boaters からも取る（live_result。2026-12-18 持ち主の指示）。
+- 結果と払戻は Boatrace Open API（GitHub 上の公開データ。全部の買い方の払戻がある）。当日の結果は、
+  画面を開いている間 boaters からも取る（live_result。2026-12-18 持ち主の指示）。
   結果が確定したら記録にも書いておき、次からは取りに行かない。
 """
 from __future__ import annotations
@@ -115,6 +115,8 @@ def live_result(live: tuple[dict, bool] | None, rec: dict, today: dt.date) -> di
     race, final = live
     if final and not race["boats"]:
         return {"cancelled": True, "payouts": {}, "refund_boats": []}
+    if not race["payouts"].get(BET_TYPES[rec["bet_type"]][0]):
+        return None                                    # この買い方の払戻がまだ無い（空のまま答え合わせすると「返還」になる）
     res = find_result({"results": [race]}, rec, today)
     return res if res is None or final else dict(res, provisional=True)
 

@@ -144,17 +144,17 @@ def test_live_result_provisional_then_final():
 
 
 def test_live_update_waits_and_limits_requests(monkeypatch):
-    import sim_page
+    import ledger_page as sim_page
     sim_page._live.clear()
     calls, now = [], [1_000_000.0]
-    monkeypatch.setattr(sim_page.LP, "_today", lambda: TODAY)
+    monkeypatch.setattr(sim_page, "_today", lambda: TODAY)
     monkeypatch.setattr(sim_page, "_closed", lambda d: {(3, 1): now0})
     state = [_state([], combo=None, payout=None)]
     monkeypatch.setattr(RBS, "fetch_live", lambda d, s, r: calls.append((d, s, r)) or RBS.live_race(state[0], s, r))
     now0, store = now[0], Fake()
     recs = [_rec("2-4-1"), _rec("1-2-3")]
     old = dict(_rec("2-4-1"), date="2026-12-10")
-    up = lambda dt_: sim_page._live_update(store, recs + [old], now0 + dt_)
+    up = lambda dt_: sim_page._live_update(store, recs + [old], now0 + dt_, L.SIMS)
     assert not up(-600) and not up(300) and calls == []           # 発走前・直後は行かない
     assert not up(600) and not up(601) and len(calls) == 1        # 同じ区切りでは1回、同じレースは1回
     state[0] = _state([])
@@ -166,7 +166,7 @@ def test_live_update_waits_and_limits_requests(monkeypatch):
 
 def test_page_shows_live_result(monkeypatch):
     import ledger_page
-    import sim_page
+    sim_page = ledger_page
     sim_page._live.clear(), sim_page._closed.clear()
     today = ledger_page._today().isoformat()
     monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None if kind == "results" else {"programs": [
@@ -179,3 +179,19 @@ def test_page_shows_live_result(monkeypatch):
     at = _open(_page, store)
     assert any("🎯 的中 +32,000円（速報）" in e.label for e in at.expander)
     assert "3300.0%" in " ".join(m.value for m in at.markdown)
+    # 収支ページでも同じように付く
+    L.save_user(store, {"id": "a" * 12, "name": "たろう", "created_at": "1"})
+    b = L.new_record(today, 3, 1, "拡連複", [{"combo": "2-4", "amount": 1000}], "a" * 12)
+    w = L.new_record(today, 3, 1, "単勝", [{"combo": "2", "amount": 1000}], "a" * 12)
+    L.save(store, b), L.save(store, w)
+    at = _open(_ledger, store)
+    labels = [e.label for e in at.expander]
+    assert any("拡連複" in x and "🎯 的中 +600円（速報）" in x for x in labels)
+    assert any("単勝" in x and "結果待ち" in x for x in labels)        # 払戻がまだ無い買い方は「返還」にしない
+    assert store.t[L.PATH][b["id"]]["result"]["provisional"] and "result" not in store.t[L.PATH][w["id"]]
+
+
+def _ledger():
+    import streamlit as st
+    import ledger_page
+    ledger_page.render(st.session_state["store"])

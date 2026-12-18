@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import logging
 import time
 
 import pandas as pd
@@ -11,12 +12,20 @@ import streamlit as st
 
 from boatrace_ai import ledger as L
 from boatrace_ai import nightly as N
+from boatrace_ai import results_boaters as RBS
 from boatrace_ai.codes import STADIUMS
 
 FIRST_DAY = dt.date(2024, 1, 1)
 RELOAD_SEC = 60          # ほかの端末で入れた記録を取り込む間隔
 LIST_MAX = 50
 RACE = ("date", "stadium", "race_number")     # 的中率の数え方：同じレースは1つに数える
+LIVE_FROM = 8 * 60       # 締切から何秒たったら boaters に結果を見に行くか（払戻は約10分後に載る）
+LIVE_EVERY = 2 * 60      # 同じレースを見に行く間隔（締切から1時間まで）
+LIVE_LATER = 30 * 60     # それより後の間隔
+LIVE_MAX = 5             # 1回に見るレースの数（2秒以上あけて1つずつ行くので、待たせすぎないため）
+
+log = logging.getLogger("boatrace_ai.ledger_page")
+
 TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
 
 
@@ -62,6 +71,76 @@ def _attach_results(store, records: list[dict], path: str = L.PATH) -> None:
                 r["result"] = res
                 if store is not None:
                     L.save(store, r, path)
+
+
+@st.cache_data(ttl=600, max_entries=10, show_spinner=False)
+def _closed(date: str) -> dict:
+    """(場, R) → 締切の時刻（秒）。"""
+    j = N.open_api_json("programs", date)
+    return {(int(x["race_stadium_number"]), int(x["race_number"])):
+            dt.datetime.strptime(x["race_closed_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=L.JST).timestamp()
+            for x in (j or {}).get("programs", []) if x.get("race_closed_at")}
+
+
+@st.cache_data(ttl=LIVE_LATER, max_entries=500, show_spinner=False)
+def _live(date: str, stadium: int, race_number: int, slot: int):
+    """boaters の結果。slot（時間の区切り）が同じ間は、誰が何回開いても取り直さない。"""
+    try:
+        return RBS.fetch_live(date, stadium, race_number)
+    except Exception as e:  # noqa: BLE001  取れない時も、次の区切りまで取り直さない
+        log.warning("%s %s-%s: %s", date, stadium, race_number, e)
+        return None
+
+
+def _live_update(store, records: list[dict], now: float, path: str) -> bool:
+    """締切を過ぎた結果待ち・速報の記録に、boaters の結果を付ける。変わったら True。昨日より前は Open API に任せる。"""
+    first = (_today() - dt.timedelta(days=1)).isoformat()
+    races: dict[tuple, list[dict]] = {}
+    for r in records:
+        if L.waiting(r) and first <= r["date"] <= _today().isoformat():
+            races.setdefault((r["date"], r["stadium"], r["race_number"]), []).append(r)
+    due = []
+    for k in races:
+        try:
+            at = _closed(k[0]).get(k[1:])
+        except Exception:  # noqa: BLE001
+            at = None
+        if at and now >= at + LIVE_FROM:
+            due.append((at, k))
+    changed = False
+    # 終わったばかりのレースから
+    for at, k in sorted(due, reverse=True)[:LIVE_MAX]:
+        live = _live(*k, int(now // (LIVE_EVERY if now - at < 3600 else LIVE_LATER)))
+        for r in races[k]:
+            res = L.live_result(live, r, _today())
+            if res and res != r.get("result"):
+                r["result"], changed = res, True
+                if store is not None:
+                    L.save(store, r, path)
+    return changed
+
+
+@st.fragment(run_every=60)
+def _watch(store, records: list[dict], path: str) -> None:
+    """開いている間、1分ごとに結果待ちのレースを見る。結果が付いたらページ全体を出し直す。"""
+    try:
+        changed = _live_update(store, records, time.time(), path)
+    except Exception as e:  # noqa: BLE001
+        st.caption(f"結果を保存できませんでした。1分後にやり直します。（{type(e).__name__}）")
+        return
+    if changed:
+        st.rerun()
+    st.markdown("<div class='small'>結果待ちのレースは、締切の約10分後から自動で確かめます（このページを開いている間）。</div>", unsafe_allow_html=True)
+
+
+def _live_section(store, records: list[dict], path: str) -> None:
+    """当日（と昨日）の結果待ちを見張る所と、速報の説明。"""
+    wait = [r for r in records if L.waiting(r) and r["date"] >= (_today() - dt.timedelta(days=1)).isoformat()]
+    if wait:
+        _watch(store, wait, path)
+    if any(r.get("result") and L.waiting(r) for r in records):
+        st.markdown("<div class='small'>（速報）…払戻が出たばかりのレースです。フライングや欠場の返還は、着順が出てから直します。</div>",
+                    unsafe_allow_html=True)
 
 
 def _on_add(store, user: str) -> None:
@@ -293,6 +372,7 @@ def render(store) -> None:
         _attach_results(store, records)
     except Exception as e:  # noqa: BLE001
         st.warning(f"結果は計算できましたが、保存できませんでした。次に開いた時にやり直します。（{type(e).__name__}）")
+    _live_section(store, records, L.PATH)
     d = L.table(records)
     months = sorted(d.month.unique(), reverse=True)
     c1, c2 = st.columns(2)
