@@ -3,7 +3,7 @@
 # - 7:00〜21:40 の20分ごとに通知の見回り／23:00〜7:00 にその日の分を取って成績を出す／残りの時間は過去1年分のオリジナル展示
 #   boaters へは1本ずつ。過去分は5秒・その日の分は3秒あける（負担をかけない程度に）
 # - 作業用のフォルダとは別に、~/Library/Application Support/boat-race-ai-collector にリポジトリを用意して動かす
-# - LINE は GitHub の line.yml に送ってもらう（Mac にトークンを置かない。gh コマンドのログインを使う）
+# - 通知は GitHub の discord.yml に Discord へ送ってもらう（Mac に URL を置かない。gh コマンドのログインを使う）
 # - 動いている間は Mac が自動でスリープしないようにする（caffeinate -i。ふたを閉じた時はスリープする）
 # - 止まっても launchd が起こし直す（KeepAlive）
 # - ログ：~/Library/Logs/boat-race-ai/original.log

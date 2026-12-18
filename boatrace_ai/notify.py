@@ -1,4 +1,4 @@
-"""条件に合うレースを見つけて LINE で知らせる（2026-12-08 持ち主の指示）。GitHub Actions で20分ごとに動かす。
+"""条件に合うレースを見つけて Discord で知らせる（2026-12-08 持ち主の指示。12-18 に LINE から切り替え）。GitHub Actions で20分ごとに動かす。
 
 条件：AIのおすすめ 6点 か 10点 で、「AIの確率の合計（的中確率）60%以上」かつ「合成オッズ1.5倍以上」。
 - 締切まで MIN_LEFT〜WINDOW 分のレースだけを見る（出走表は GitHub 上の Boatrace Open API）。
@@ -8,7 +8,8 @@
   （2026-12-16 持ち主の指示。前は締切前の最後の見回りで、無いまま予想して知らせていた）。
 - 展示がそろって判定したレースは data/notify/ の judged に記録し、もう読みに行かない（boaters の負担を増やさない）。
 - 知らせたレースは data/notify/ に記録し、同じレースは2回知らせない。
-- LINE は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
+- Mac では GitHub の discord.yml を起動して Discord に送る（LINE_VIA_GITHUB=1。名前は LINE の時のまま）。
+- LINE（今は自動では使わない）は Messaging API の push。トークンと送り先は環境変数 LINE_CHANNEL_ACCESS_TOKEN・LINE_USER_ID（GitHub の Secrets）。
   無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
 - 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
@@ -192,15 +193,16 @@ def gh_path() -> str | None:
 def send_line(text: str) -> bool:
     token, to = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN"), os.environ.get("LINE_USER_ID")
     if (not token or not to) and os.environ.get("LINE_VIA_GITHUB") == "1":
-        # Mac で動く時：トークンを Mac に置かず、GitHub の line.yml（Secrets を持つ）に送ってもらう
+        # Mac で動く時：ウェブフックの URL を Mac に置かず、GitHub の discord.yml（Secrets を持つ）に Discord へ送ってもらう
+        # 2000文字を超える文は discord.yml が分けて送る（2026-12-18 LINE から切り替え。line.yml は残してあるが呼ばない）
         gh = gh_path()
         if gh is None:
-            log.error("LINE の送信を GitHub に頼めませんでした：gh コマンドが見つかりません")
+            log.error("Discord の送信を GitHub に頼めませんでした：gh コマンドが見つかりません")
             return False
-        r = subprocess.run([gh, "workflow", "run", "line.yml", "--repo", GITHUB_REPO, "-f", f"text={text[:4900]}"],
+        r = subprocess.run([gh, "workflow", "run", "discord.yml", "--repo", GITHUB_REPO, "-f", f"text={text}"],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            log.error("LINE の送信を GitHub に頼めませんでした：%s", r.stderr[:200])
+            log.error("Discord の送信を GitHub に頼めませんでした：%s", r.stderr[:200])
         return r.returncode == 0
     if not token or not to:
         print("（LINE の設定が無いので送らずに表示）\n" + text)
@@ -315,8 +317,8 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["run", "test", "send"],
-                    help="test：LINE にテストのメッセージを1通送る／send：環境変数 TEXT をそのまま送る（line.yml が使う）")
-    ap.add_argument("--dry-run", action="store_true", help="LINE に送らず、記録もしない")
+                    help="test：テストのメッセージを1通送る／send：環境変数 TEXT をそのまま送る")
+    ap.add_argument("--dry-run", action="store_true", help="送らず、記録もしない")
     ap.add_argument("--now", help="試し用：この時刻として動かす（例 2026-12-08T10:30）")
     a = ap.parse_args(argv)
     if a.cmd == "send":

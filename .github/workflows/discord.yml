@@ -1,0 +1,92 @@
+# Discord に通知を送るだけ。Mac で動く runner → boatrace_ai/notify.py が通知を見つけた時に起動する（2026-12-18 LINE から切り替え）。
+# ウェブフックの URL は Secrets の DISCORD_WEBHOOK_URL にだけ置く。公開リポジトリなので、URL もエラーの詳細もログに出さない。
+name: discord
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "送る文"
+        required: true
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: send
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TEXT: ${{ inputs.text }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.request
+
+          LIMIT = 2000      # Discord の1通の上限（文字）
+          TRIES = 5         # 429 の時に送り直す回数の上限
+
+          def split(text, limit=LIMIT):
+              """行の区切りで limit 文字以内に分ける。1行だけで超える時はその行を途中で切る。"""
+              parts, cur = [], None
+              for line in text.split("\n"):
+                  while True:
+                      joined = line if cur is None else cur + "\n" + line
+                      if len(joined) <= limit:
+                          cur = joined
+                          break
+                      if cur is not None:
+                          parts.append(cur)
+                          cur = None
+                      else:
+                          parts.append(line[:limit])
+                          line = line[limit:]
+              if cur is not None:
+                  parts.append(cur)
+              return [p for p in parts if p.strip()]      # 空の文は Discord が断る
+
+          def wait_seconds(e):
+              """429 の返事で指定された秒数。本文の retry_after、無ければ Retry-After ヘッダー。"""
+              try:
+                  return float(json.loads(e.read())["retry_after"])
+              except (ValueError, KeyError, TypeError):
+                  pass
+              try:
+                  return float(e.headers.get("Retry-After"))
+              except (ValueError, TypeError):
+                  return 5.0
+
+          def post(url, content):
+              body = json.dumps({"content": content, "allowed_mentions": {"parse": []}}).encode()
+              for _ in range(TRIES):
+                  req = urllib.request.Request(url, data=body, headers={
+                      "Content-Type": "application/json", "User-Agent": "boat-race-ai-notify/1.0"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as r:
+                          return r.status
+                  except urllib.error.HTTPError as e:
+                      if e.code != 429:
+                          return e.code
+                      sec = wait_seconds(e)
+                      print(f"429：{sec} 秒待って送り直します", flush=True)
+                      time.sleep(sec)
+              return 429
+
+          def main():
+              url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+              if not url:
+                  sys.exit("DISCORD_WEBHOOK_URL が登録されていません")
+              parts = split(os.environ["TEXT"])
+              if not parts:
+                  sys.exit("送る文が空です")
+              for i, p in enumerate(parts, 1):
+                  try:
+                      status = post(url + ("&" if "?" in url else "?") + "wait=true", p)
+                  except Exception as e:      # 例外の文に URL が入ることがあるので、種類だけ出す
+                      sys.exit(f"{i}/{len(parts)} 送れませんでした：{type(e).__name__}")
+                  print(f"{i}/{len(parts)} HTTP {status}", flush=True)
+                  if status >= 300:
+                      sys.exit("Discord に断られました")
+
+          if __name__ == "__main__":
+              main()
+          PY

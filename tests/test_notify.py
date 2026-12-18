@@ -102,3 +102,63 @@ def test_gh_path_found_without_path(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     p = NT.gh_path()
     assert p is None or os.access(p, os.X_OK)
+
+
+def test_send_via_github_calls_discord(monkeypatch):
+    calls = []
+    monkeypatch.delenv("LINE_CHANNEL_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("LINE_VIA_GITHUB", "1")
+    monkeypatch.setattr(NT, "gh_path", lambda: "gh")
+    monkeypatch.setattr(NT.subprocess, "run", lambda cmd, **k: calls.append(cmd) or NT.subprocess.CompletedProcess(cmd, 0, "", ""))
+    assert NT.send_line("あ" * 5000) is True
+    assert "discord.yml" in calls[0] and "line.yml" not in calls[0] and calls[0][-1] == "text=" + "あ" * 5000
+
+
+def _discord():
+    """discord.yml の中の Python を取り出す。"""
+    import os
+    import textwrap
+    s = open(os.path.join(NT.ROOT, ".github", "workflows", "discord.yml"), encoding="utf-8").read()
+    ns = {"__name__": "discord_yml"}
+    exec(textwrap.dedent(s.split("<<'PY'\n")[1].rsplit("          PY", 1)[0]), ns)
+    return ns
+
+
+def test_discord_split():
+    split = _discord()["split"]
+    assert split("a\n\nb") == ["a\n\nb"]
+    text = "\n".join(f"{i}:" + "あ" * 90 for i in range(60))
+    parts = split(text)
+    assert len(parts) > 1 and all(len(p) <= 2000 for p in parts) and "\n".join(parts) == text
+    assert [len(p) for p in split("x" * 4500)] == [2000, 2000, 500]
+
+
+def test_discord_retries_after_429_and_hides_url(monkeypatch, capsys):
+    import io
+    import urllib.error
+    import pytest
+    d, n, waits = _discord(), [], []
+
+    class OK(io.BytesIO):
+        status = 200
+
+    def fake(req, timeout):
+        n.append(req)
+        if len(n) == 1:
+            raise urllib.error.HTTPError(req.full_url, 429, "", {}, io.BytesIO(b'{"retry_after": 1.5}'))
+        if len(n) == 2:
+            raise urllib.error.HTTPError(req.full_url, 429, "", {"Retry-After": "3"}, io.BytesIO(b"x"))
+        return OK()
+    monkeypatch.setattr(d["urllib"].request, "urlopen", fake)
+    monkeypatch.setattr(d["time"], "sleep", waits.append)
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://example.test/himitsu\n")
+    monkeypatch.setenv("TEXT", "テスト")
+    d["main"]()
+    assert waits == [1.5, 3.0] and n[0].get_header("User-agent")
+
+    def broken(req, timeout):
+        raise ValueError(req.full_url)
+    monkeypatch.setattr(d["urllib"].request, "urlopen", broken)
+    with pytest.raises(SystemExit) as e:
+        d["main"]()
+    assert "himitsu" not in str(e.value) + capsys.readouterr().out

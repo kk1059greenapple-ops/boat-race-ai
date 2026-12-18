@@ -1,4 +1,4 @@
-# LINE に1通送るだけ。Mac で動く runner（boatrace_ai/runner.py）が通知を見つけた時に起動する。
+# LINE に1通送るだけ。2026-12-18 に通知先を Discord（discord.yml）へ変えたので、今は手で動かす時だけ。
 # トークンと送り先は Secrets にだけ置き、Mac には置かない（2026-12-08）。
 name: line
 on:
