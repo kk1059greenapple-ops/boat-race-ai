@@ -122,6 +122,14 @@ def _add_user(at, name):
     _click(at, "ユーザーを追加")
 
 
+def _pick(at, *cols):
+    """1着・2着・3着の艇番を選んで、一覧に追加する。"""
+    for i, c in enumerate(cols):
+        at.button_group(key=f"lg_p{i}").set_value(c).run()
+    at.button(key="lg_pick").click().run()
+    assert not at.exception
+
+
 def test_users_have_separate_ledgers(monkeypatch):
     import ledger_page
     monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None)
@@ -137,7 +145,7 @@ def test_users_have_separate_ledgers(monkeypatch):
     _add_user(at, "はなこ")
     taro, hana = (u["id"] for u in L.load_users(store))
     assert at.selectbox(key="lg_user").value == hana
-    at.text_area(key="lg_text").set_value("1-2-3 1-2-4")
+    _pick(at, [1], [2], [3, 4])
     _click(at, "記録する")
     assert [r["user"] for r in store.d.values() if "user" in r] == [hana]
     labels = lambda: [e.label for e in at.expander if "3連単" in e.label]   # noqa: E731
@@ -169,8 +177,8 @@ def test_page_saves_and_survives_restart(monkeypatch):
     _add_user(at, "たろう")
     at.date_input(key="lg_date").set_value(dt.date(2026, 12, 17))
     at.selectbox(key="lg_stadium").set_value(3)
-    at.text_area(key="lg_text").set_value("2-4-1 2-1-4")
-    at.number_input(key="lg_amount").set_value(500)
+    at.number_input(key="lg_unit").set_value(500)
+    _pick(at, [2], [1, 4], [1, 4])
     next(b for b in at.button if b.label == "記録する").click().run()
     assert not at.exception and len(store.d) == 1 and at.success
     assert next(iter(store.d.values()))["result"]["payouts"]["3連単"] == {"2-4-1": 3300}
@@ -178,9 +186,9 @@ def test_page_saves_and_survives_restart(monkeypatch):
     page = " ".join(m.value for m in again.markdown)
     assert "1650.0%" in page and "100.0%" in page and "+15,500円" in page
     at.selectbox(key="lg_race").set_value(5)                   # 開催が無いレースは断り、入力は残す
-    at.text_area(key="lg_text").set_value("1-2-3")
+    _pick(at, [1], [2], [3])
     next(b for b in at.button if b.label == "記録する").click().run()
-    assert at.error and len(store.d) == 1 and at.text_area(key="lg_text").value == "1-2-3"
+    assert at.error and len(store.d) == 1 and at.number_input(key="lg_a_3連単_1-2-3").value == 500
     i = next(iter(store.d))
     again.checkbox(key=f"lg_c_{i}").check().run()
     again.button(key=f"lg_d_{i}").click().run()
@@ -195,3 +203,65 @@ def test_store_error_hides_secret(monkeypatch):
         FirebaseStore("https://x.test", "himitsu").get("v2/a")
     assert "himitsu" not in str(e.value)
     assert e.value.__context__ is None
+
+
+def test_pick_bets_and_amounts(monkeypatch):
+    import ledger_page
+    monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None)
+    store = Fake()
+    at = _open(store)
+    _add_user(at, "たろう")
+    assert at.button(key="lg_pick").disabled
+    at.button_group(key="lg_p0").set_value([1]).run()
+    assert at.button(key="lg_pick").disabled                   # 2着・3着がまだ
+    _pick(at, [1], [2, 3], [ledger_page.ALL])
+    amounts = lambda: {n.key[5:]: n.value for n in at.number_input if n.key.startswith("lg_a_")}   # noqa: E731
+    assert len(amounts()) == 8 and set(amounts().values()) == {100}
+    assert at.button_group(key="lg_p0").value == []            # 追加したら選び直せる
+    at.number_input(key="lg_a_3連単_1-2-3").set_value(700).run()
+    _pick(at, [1], [2], [3])                                   # 同じ目を足しても金額は変わらない
+    assert len(amounts()) == 8 and amounts()["3連単_1-2-3"] == 700
+    at.number_input(key="lg_unit").set_value(300).run()
+    _click(at, "全部 300円にそろえる")
+    assert set(amounts().values()) == {300}
+    at.selectbox(key="lg_type").set_value("2連複").run()
+    _pick(at, [2, 4], [2, 4])
+    assert amounts()["2連複_2-4"] == 300 and len(amounts()) == 9
+    at.number_input(key="lg_a_3連単_1-2-3").set_value(150)
+    _click(at, "記録する")
+    assert at.error and "1-2-3" in at.error[0].value and store.d == {}
+    for k in [k for k in amounts() if k.startswith("3連単") and k != "3連単_1-2-3"]:
+        at.number_input(key=f"lg_a_{k}").set_value(0)
+    at.number_input(key="lg_a_3連単_1-2-3").set_value(1200)    # 入れてすぐ押しても反映される
+    _click(at, "記録する")
+    assert {r["bet_type"]: r["lines"] for r in store.d.values()} == {
+        "3連単": [{"combo": "1-2-3", "amount": 1200}], "2連複": [{"combo": "2-4", "amount": 300}]}
+    assert amounts() == {}
+    at.selectbox(key="lg_type").set_value("単勝").run()
+    _pick(at, [3])
+    assert list(amounts()) == ["単勝_3"]
+    _click(at, "買い目を全部消す")
+    assert amounts() == {}
+
+
+def test_retry_after_failed_save_does_not_duplicate(monkeypatch):
+    import ledger_page
+    monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None)
+    store = Fake()
+    at = _open(store)
+    _add_user(at, "たろう")
+    _pick(at, [1], [2], [3])
+    at.selectbox(key="lg_type").set_value("単勝").run()
+    _pick(at, [1])
+    real, n = L.save, []
+
+    def flaky(*a):
+        n.append(1)
+        if len(n) == 2:
+            raise StoreError("x")
+        real(*a)
+    monkeypatch.setattr(L, "save", flaky)
+    _click(at, "記録する")
+    assert at.error and len(store.d) == 1
+    _click(at, "記録する")
+    assert at.success and sorted(r["bet_type"] for r in store.d.values()) == ["3連単", "単勝"]

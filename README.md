@@ -54,7 +54,7 @@ BOATRACE_NIGHTLY_DIR="$HOME/Library/Application Support/boat-race-ai-collector/r
 
 ## 収支ページ
 
-買った買い目を入れると、結果と払戻を Boatrace Open API から取って、的中率（レース単位）・回収率・収支を出します（`ledger_page.py`・`boatrace_ai/ledger.py`）。記録は Firebase の `v2/ledger/bets/` に1件ずつ、ユーザーの名前は `v2/ledger/users/` に保存します（名前を選ぶだけで、パスワードはありません）。アプリを開ける人は誰でも見て消せるので、下の「閲覧できる人を本人だけにする」を設定してください。
+艇番を選んで買い目を一覧に足し、目ごとの金額を入れて記録すると、結果と払戻を Boatrace Open API から取って、的中率（レース単位）・回収率・収支を出します（`ledger_page.py`・`boatrace_ai/ledger.py`）。記録は Firebase の `v2/ledger/bets/` に1件ずつ、ユーザーの名前は `v2/ledger/users/` に保存します（名前を選ぶだけで、パスワードはありません）。アプリを開ける人は誰でも見て消せるので、下の「閲覧できる人を本人だけにする」を設定してください。
 
 ## シミュレーション
 

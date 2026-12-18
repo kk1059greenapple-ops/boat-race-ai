@@ -18,6 +18,7 @@ from boatrace_ai.codes import STADIUMS
 FIRST_DAY = dt.date(2024, 1, 1)
 RELOAD_SEC = 60          # ほかの端末で入れた記録を取り込む間隔
 LIST_MAX = 50
+ALL = "全"                # 艇番の「全部」
 RACE = ("date", "stadium", "race_number")     # 的中率の数え方：同じレースは1つに数える
 LIVE_FROM = 8 * 60       # 締切から何秒たったら boaters に結果を見に行くか（払戻は約10分後に載る）
 LIVE_EVERY = 2 * 60      # 同じレースを見に行く間隔（締切から1時間まで）
@@ -143,10 +144,69 @@ def _live_section(store, records: list[dict], path: str) -> None:
                     unsafe_allow_html=True)
 
 
+def _amount_key(k: tuple[str, str]) -> str:
+    return f"lg_a_{k[0]}_{k[1]}"
+
+
+def _cart() -> dict[tuple[str, str], int | None]:
+    """これから記録する買い目。(買い方, 目) → 金額。入力欄の今の値を反映する（ほかのページへ行っても残るように、欄とは別に持つ）。"""
+    s = st.session_state
+    cart = s.setdefault("lg_cart", {})
+    for k in cart:
+        if _amount_key(k) in s:
+            cart[k] = s[_amount_key(k)]
+    return cart
+
+
+def _picked() -> list[str]:
+    """選んだ艇番の組み合わせ。まだ足りない・同じ艇だけの時は空。"""
+    s = st.session_state
+    n = L.BET_TYPES[s.lg_type][1]
+    cols = [s.get(f"lg_p{i}") or [] for i in range(n)]
+    if not all(cols):
+        return []
+    try:
+        text = "-".join("123456" if ALL in c else "".join(map(str, sorted(c))) for c in cols)
+        return [x["combo"] for x in L.parse_bets(text, s.lg_type)]
+    except ValueError:
+        return []
+
+
+def _on_pick() -> None:
+    """選んだ目を一覧に足す。もう一覧にある目は、入れた金額のまま残す。"""
+    s = st.session_state
+    cart = _cart()
+    for c in _picked():
+        cart.setdefault((s.lg_type, c), s.lg_unit)
+    for i in range(3):
+        s[f"lg_p{i}"] = []
+
+
+def _on_same_amount() -> None:
+    s = st.session_state
+    for k in _cart():
+        s.lg_cart[k] = s[_amount_key(k)] = s.lg_unit
+
+
+def _on_clear() -> None:
+    st.session_state.lg_cart = {}
+
+
 def _on_add(store, user: str) -> None:
     s = st.session_state
+    cart = _cart()
     try:
-        lines = L.parse_bets(s.lg_text, s.lg_type, int(s.lg_amount) if s.lg_amount else None)
+        by_type: dict[str, list[dict]] = {}
+        for (t, c), a in cart.items():
+            if a == 0:                                   # 0円の目は買わない
+                continue
+            try:
+                L.check_amount(a)
+            except ValueError as e:
+                raise ValueError(f"{t} {c}：{e}") from None
+            by_type.setdefault(t, []).append({"combo": c, "amount": int(a)} if a else {"combo": c})
+        if not by_type:
+            raise ValueError("金額を入れた買い目がありません。")
         date = s.lg_date.isoformat()
         try:
             races = _races(date)
@@ -154,16 +214,20 @@ def _on_add(store, user: str) -> None:
             races = None
         if races is not None and (s.lg_stadium, s.lg_race) not in races:
             raise ValueError(f"{date} の{STADIUMS[s.lg_stadium][0]} {s.lg_race}R は開催が見つかりません。日付と場を確かめてください。")
-        rec = L.new_record(date, s.lg_stadium, s.lg_race, s.lg_type, lines, user)
-        if store is not None:
-            L.save(store, rec)
-        s.setdefault("lg_records", []).append(rec)
-        s.lg_text = ""
-        s.lg_msg = ("ok", f"{STADIUMS[rec['stadium']][0]} {rec['race_number']}R {rec['bet_type']} {len(lines)}点を記録しました。")
+        for t, lines in by_type.items():                 # 1件＝1つの買い方
+            rec = L.new_record(date, s.lg_stadium, s.lg_race, t, lines, user)
+            if store is not None:
+                L.save(store, rec)
+            s.setdefault("lg_records", []).append(rec)
+            for k in [k for k in cart if k[0] == t]:     # 途中で失敗して押し直しても、同じ目が2件にならないように
+                del cart[k]
+        s.lg_cart = {}
+        s.lg_msg = ("ok", f"{STADIUMS[s.lg_stadium][0]} {s.lg_race}R "
+                          f"{'・'.join(f'{t} {len(x)}点' for t, x in by_type.items())}を記録しました。")
     except ValueError as e:
         s.lg_msg = ("error", str(e))
     except Exception as e:  # noqa: BLE001
-        s.lg_msg = ("error", f"保存できませんでした。入れた内容は残っているので、もう一度押してください。（{type(e).__name__}）")
+        s.lg_msg = ("error", f"保存できませんでした。保存できていない買い目は残っているので、もう一度押してください。（{type(e).__name__}）")
 
 
 def _failed(what: str, e: Exception) -> tuple[str, str]:
@@ -287,16 +351,30 @@ def _form(store, user: str) -> None:
     c1, c2 = st.columns(2)
     c1.selectbox("場", list(STADIUMS), format_func=lambda x: f"{x:02d} {STADIUMS[x][0]}", key="lg_stadium", filter_mode=None)
     c2.selectbox("買い方", list(L.BET_TYPES), key="lg_type", filter_mode=None)
-    st.text_area("買い目（空白か改行で区切る）", key="lg_text", placeholder="1-2-3 1-3-2\n1-23-234", height=100)
-    st.caption("「1-23-234」のように書くと、組み合わせを全部買った形になります。目ごとに金額を変える時は「1-2-3:500」と書きます。")
-    st.number_input("1点あたりの金額（円・入れなくてもよい）", key="lg_amount", min_value=100, step=100, value=None,
-                    placeholder=f"空のままなら{L.ASSUMED}円として計算")
-    if s.lg_text.strip():
-        try:
-            ls = L.parse_bets(s.lg_text, s.lg_type, int(s.lg_amount) if s.lg_amount else None)
-            st.markdown(f"<div class='small'>{len(ls)}点・合計 {sum(x.get('amount') or L.ASSUMED for x in ls):,}円</div>", unsafe_allow_html=True)
-        except ValueError as e:
-            st.markdown(f"<div class='warn'>{html.escape(str(e))}</div>", unsafe_allow_html=True)
+    _, n, ordered = L.BET_TYPES[s.lg_type]
+    for i in range(n):
+        st.pills("艇番" if n == 1 else f"{i + 1}着" if ordered else f"{i + 1}艇目", [1, 2, 3, 4, 5, 6, ALL], selection_mode="multi",
+                 key=f"lg_p{i}")
+    s.setdefault("lg_unit", L.ASSUMED)
+    st.number_input("1点の金額（円・追加した後で目ごとに変えられます）", key="lg_unit", min_value=100, step=100)
+    m = len(_picked())
+    st.button(f"＋ {m}点を追加" if m else "＋ 艇番を選んでください", key="lg_pick", on_click=_on_pick, disabled=not m, width="stretch")
+    cart = _cart()
+    if not cart:
+        return
+    st.markdown("**記録する買い目**")
+    for t in dict.fromkeys(t for t, _ in cart):
+        st.markdown(f"<div class='small'>{t}</div>", unsafe_allow_html=True)
+        with st.container(horizontal=True):              # スマホでも2つずつ横に並ぶ
+            for k in [k for k in cart if k[0] == t]:
+                s.setdefault(_amount_key(k), cart[k])
+                st.number_input(k[1], key=_amount_key(k), min_value=0, step=100, width=145)
+    st.caption("金額は目ごとに変えられます。0円にした目は記録しません。")
+    if any(a != s.lg_unit for a in cart.values()):
+        st.button(f"全部 {s.lg_unit or L.ASSUMED:,}円にそろえる", on_click=_on_same_amount, width="stretch")
+    st.button("買い目を全部消す", on_click=_on_clear, width="stretch")
+    live = [a or L.ASSUMED for a in cart.values() if a != 0]
+    st.markdown(f"<div><b>{STADIUMS[s.lg_stadium][0]} {s.lg_race}R　{len(live)}点・合計 {sum(live):,}円</b></div>", unsafe_allow_html=True)
     st.button("記録する", type="primary", width="stretch", on_click=_on_add, args=(store, user))
 
 
