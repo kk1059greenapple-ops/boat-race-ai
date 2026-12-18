@@ -11,8 +11,8 @@
 - 送る時は GitHub の discord.yml を起動する（NOTIFY_VIA_GITHUB=1 の時）。ウェブフックの URL は GitHub の Secrets にだけ置く。
   NOTIFY_VIA_GITHUB が無い時は送らずに画面（ログ）に出すだけ。
 - 過去のデータでは、この条件のレースの実際の的中率は約50〜55%で、AIの見込み（60%以上）より低い（reports 参照）。
-- 万舟の条件A・B（manshu_odds.CONDITIONS）に当てはまるレースも、場名と何レース目かだけを別に知らせる（2026-12-08 持ち主の指示。買い目は載せない）。
-  万舟確率と万舟確率特化が両方 MANSHU_MIN（20%）以上のレースも同じように知らせる（12-08 の指示、12-16 に万舟確率も条件に）。条件Bは20%以上が前提なので、1レース1通にまとめる。
+- 万舟確率と万舟確率特化が両方 MANSHU_MIN（20%）以上のレースも、場名と何レース目かだけを別に知らせる（12-08 の指示、12-16 に万舟確率も条件に。買い目は載せない）。
+  万舟の条件A・B（manshu_odds.CONDITIONS）は、当てはまれば文に添えるだけで、それだけでは知らせない（2026-12-18 持ち主の指示）。
 """
 from __future__ import annotations
 
@@ -156,10 +156,9 @@ def manshu_conditions(pg, ex, pr, d) -> tuple[float | None, list[str]]:
     return mo, MO.matched_conditions(f)
 
 
-def manshu_hit(mo: float | None, conds: list[str], manshu: float | None = None) -> bool:
-    """条件A・Bに当てはまるか、万舟確率と特化が両方 MANSHU_MIN 以上。"""
-    both = mo is not None and manshu is not None and mo >= MANSHU_MIN and manshu >= MANSHU_MIN
-    return bool(conds) or both
+def manshu_hit(mo: float | None, manshu: float | None) -> bool:
+    """万舟確率と特化が両方 MANSHU_MIN 以上。条件A・Bだけでは知らせない（2026-12-18 持ち主の指示）。"""
+    return mo is not None and manshu is not None and mo >= MANSHU_MIN and manshu >= MANSHU_MIN
 
 
 def manshu_message(pg, closed: dt.datetime | None, mo: float | None, conds: list[str], ex=None,
@@ -276,7 +275,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
             mo, conds = manshu_conditions(pg, ex, pr, d)
             log.info("%s：万舟率 %.0f%%・万舟特化 %s・条件 %s", key, 100 * (pr.manshu or 0),
                      "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
-            if manshu_hit(mo, conds, pr.manshu):
+            if manshu_hit(mo, pr.manshu):
                 text = manshu_message(pg, closed, mo, conds, ex, pr.manshu)
                 ok = send(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
@@ -314,7 +313,7 @@ def main(argv=None):
         return 0 if send(os.environ.get("TEXT", "")) else 1
     if a.cmd == "test":
         ok = send("【テスト送信です】ボートレースAIの通知の見本です（実際のレースではありません）。\n\n"
-                       "▼ 万舟特化20%以上・条件A/Bの時\n【万舟特化 27%】びわこ 9R（締切 15:05）\n"
+                       "▼ 万舟率と万舟特化が両方20%以上の時\n【万舟率 23%・万舟特化 27%】びわこ 9R（締切 15:05）\n"
                        "万舟の条件Aにも当てはまります\n\n"
                        "▼ 的中確率60%以上・合成1.5倍以上の時\n【条件に合うレース】びわこ 9R（締切 15:05）\n"
                        "■ AIのおすすめ 6点：的中確率 62% ・合成オッズ 1.55倍\n  1-2-3 1-2-4 1-3-2 1-3-4 1-4-2 1-4-3\n\n" + APP_URL)
