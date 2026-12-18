@@ -20,7 +20,7 @@ jobs:
           TEXT: ${{ inputs.text }}
         run: |
           python3 - <<'PY'
-          import json, os, sys, time, urllib.error, urllib.request
+          import json, os, re, sys, time, urllib.error, urllib.request
 
           LIMIT = 2000      # Discord の1通の上限（文字）
           TRIES = 5         # 429 の時に送り直す回数の上限
@@ -44,6 +44,18 @@ jobs:
                   parts.append(cur)
               return [p for p in parts if p.strip()]      # 空の文は Discord が断る
 
+          def url_problem(url):
+              """ウェブフックの URL の形でなければ、何が違うかを返す（URL そのものは出さない）。"""
+              if re.fullmatch(r"https://(\w+\.)?discord(app)?\.com/api/(v\d+/)?webhooks/\d+/[\w-]+/?(\?\S*)?", url):
+                  return None
+              if "/channels/" in url:
+                  return "チャンネルの URL が登録されています"
+              if "discord.gg/" in url or "/invite/" in url:
+                  return "招待の URL が登録されています"
+              if "/webhooks/" in url:
+                  return "ウェブフックの URL ですが、一部が欠けているか余分な文字があります"
+              return "ウェブフックの URL ではありません"
+
           def wait_seconds(e):
               """429 の返事で指定された秒数。本文の retry_after、無ければ Retry-After ヘッダー。"""
               try:
@@ -62,7 +74,12 @@ jobs:
                       "Content-Type": "application/json", "User-Agent": "boat-race-ai-notify/1.0"})
                   try:
                       with urllib.request.urlopen(req, timeout=20) as r:
-                          return r.status
+                          # 200 でもメッセージができていないことがあるので、返ってきたメッセージの番号まで見る
+                          try:
+                              made = bool(json.loads(r.read()).get("id"))
+                          except (ValueError, AttributeError):
+                              made = False
+                          return r.status if made else 599
                   except urllib.error.HTTPError as e:
                       if e.code != 429:
                           return e.code
@@ -75,6 +92,9 @@ jobs:
               url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
               if not url:
                   sys.exit("DISCORD_WEBHOOK_URL が登録されていません")
+              bad = url_problem(url)
+              if bad:
+                  sys.exit(f"DISCORD_WEBHOOK_URL が違います：{bad}")
               parts = split(os.environ["TEXT"])
               if not parts:
                   sys.exit("送る文が空です")
@@ -85,7 +105,7 @@ jobs:
                       sys.exit(f"{i}/{len(parts)} 送れませんでした：{type(e).__name__}")
                   print(f"{i}/{len(parts)} HTTP {status}", flush=True)
                   if status >= 300:
-                      sys.exit("Discord に断られました")
+                      sys.exit("Discord にメッセージができていません")
 
           if __name__ == "__main__":
               main()

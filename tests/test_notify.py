@@ -148,10 +148,10 @@ def test_discord_retries_after_429_and_hides_url(monkeypatch, capsys):
             raise urllib.error.HTTPError(req.full_url, 429, "", {}, io.BytesIO(b'{"retry_after": 1.5}'))
         if len(n) == 2:
             raise urllib.error.HTTPError(req.full_url, 429, "", {"Retry-After": "3"}, io.BytesIO(b"x"))
-        return OK()
+        return OK(b'{"id": "1"}')
     monkeypatch.setattr(d["urllib"].request, "urlopen", fake)
     monkeypatch.setattr(d["time"], "sleep", waits.append)
-    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://example.test/himitsu\n")
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1/himitsu\n")
     monkeypatch.setenv("TEXT", "テスト")
     d["main"]()
     assert waits == [1.5, 3.0] and n[0].get_header("User-agent")
@@ -162,3 +162,10 @@ def test_discord_retries_after_429_and_hides_url(monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         d["main"]()
     assert "himitsu" not in str(e.value) + capsys.readouterr().out
+
+
+def test_discord_url_shape():
+    f = _discord()["url_problem"]
+    assert f("https://discord.com/api/webhooks/1/a-b_c") is None and f("https://discordapp.com/api/webhooks/1/abc") is None
+    for u in ("https://discord.com/channels/1/2", "https://discord.gg/x", "https://discord.com/api/webhooks/1", "abc"):
+        assert f(u)
