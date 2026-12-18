@@ -13,6 +13,10 @@ import requests
 ROOT_PREFIX = "v2/"
 
 
+class StoreError(RuntimeError):
+    """保存・読み込みの失敗（URL やシークレットは文に入れない）。"""
+
+
 class FirebaseStore:
     def __init__(self, url: str, secret: str, timeout: float = 15):
         self.url = url.rstrip("/")
@@ -30,19 +34,26 @@ class FirebaseStore:
             raise ValueError(f"v2/ の外には書けません: {path}")
         return f"{self.url}/{path.rstrip('/')}.json"
 
+    def _send(self, method: str, path: str, **kw):
+        """requests のエラー文には URL（?auth=シークレット）が入るので、そのまま外に出さない。"""
+        url, err = self._u(path), None
+        try:
+            r = requests.request(method, url, params={"auth": self.secret}, timeout=self.timeout, **kw)
+            if r.status_code < 400:
+                return r
+            err = f"HTTP {r.status_code}"
+        except requests.RequestException as e:
+            err = type(e).__name__
+        raise StoreError(f"Firebase とのやりとりに失敗しました（{err}）")
+
     def get(self, path: str):
-        r = requests.get(self._u(path), params={"auth": self.secret}, timeout=self.timeout)
-        r.raise_for_status()
-        return r.json()
+        return self._send("GET", path).json()
 
     def put(self, path: str, value) -> None:
-        r = requests.put(self._u(path), params={"auth": self.secret}, data=json.dumps(value, ensure_ascii=False).encode(),
-                         timeout=self.timeout)
-        r.raise_for_status()
+        self._send("PUT", path, data=json.dumps(value, ensure_ascii=False).encode())
 
     def delete(self, path: str) -> None:
-        r = requests.delete(self._u(path), params={"auth": self.secret}, timeout=self.timeout)
-        r.raise_for_status()
+        self._send("DELETE", path)
 
 
 def exhibition_path(date: str, stadium: int, race_number: int) -> str:

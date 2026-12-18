@@ -1,0 +1,218 @@
+"""収支ページ（2026-12-18 持ち主の指示）。app.py から呼ぶ。計算と保存は boatrace_ai/ledger.py。"""
+from __future__ import annotations
+
+import datetime as dt
+import html
+import time
+
+import pandas as pd
+import streamlit as st
+
+from boatrace_ai import ledger as L
+from boatrace_ai import nightly as N
+from boatrace_ai.codes import STADIUMS
+
+FIRST_DAY = dt.date(2024, 1, 1)
+RELOAD_SEC = 60          # ほかの端末で入れた記録を取り込む間隔
+LIST_MAX = 50
+TABLE = '<div style="overflow-x:auto"><table class="t" style="font-size:0.85rem; white-space:nowrap">'
+
+
+@st.cache_data(ttl=300, max_entries=40, show_spinner=False)
+def _results(date: str) -> dict | None:
+    return N.open_api_json("results", date)
+
+
+@st.cache_data(ttl=600, max_entries=40, show_spinner=False)
+def _races(date: str) -> set | None:
+    """その日に開催がある (場, R)。データが無い日は None。"""
+    j = N.open_api_json("programs", date)
+    return {(int(x["race_stadium_number"]), int(x["race_number"])) for x in j["programs"]} if j else None
+
+
+def _today() -> dt.date:
+    return dt.datetime.now(L.JST).date()
+
+
+def _records(store) -> list[dict]:
+    s = st.session_state
+    if store is not None and time.time() - s.get("lg_at", 0) > RELOAD_SEC:
+        s.lg_records, s.lg_at = L.load_all(store), time.time()
+    return s.setdefault("lg_records", [])
+
+
+def _attach_results(store, records: list[dict]) -> None:
+    """結果がまだの記録に結果を付ける。付いたら保存して、次からは取りに行かない。"""
+    wait = [r for r in records if not r.get("result") and r["date"] <= _today().isoformat()]
+    for date in sorted({r["date"] for r in wait}):
+        try:
+            day = _results(date)
+        except Exception:  # noqa: BLE001  取れない時は「結果待ち」のまま
+            continue
+        for r in (x for x in wait if x["date"] == date):
+            res = L.find_result(day, r, _today())
+            if res:
+                r["result"] = res
+                if store is not None:
+                    L.save(store, r)
+
+
+def _on_add(store) -> None:
+    s = st.session_state
+    try:
+        lines = L.parse_bets(s.lg_text, s.lg_type, int(s.lg_amount) if s.lg_amount else None)
+        date = s.lg_date.isoformat()
+        try:
+            races = _races(date)
+        except Exception:  # noqa: BLE001
+            races = None
+        if races is not None and (s.lg_stadium, s.lg_race) not in races:
+            raise ValueError(f"{date} の{STADIUMS[s.lg_stadium][0]} {s.lg_race}R は開催が見つかりません。日付と場を確かめてください。")
+        rec = L.new_record(date, s.lg_stadium, s.lg_race, s.lg_type, lines)
+        if store is not None:
+            L.save(store, rec)
+        s.setdefault("lg_records", []).append(rec)
+        s.lg_text = ""
+        s.lg_msg = ("ok", f"{STADIUMS[rec['stadium']][0]} {rec['race_number']}R {rec['bet_type']} {len(lines)}点を記録しました。")
+    except ValueError as e:
+        s.lg_msg = ("error", str(e))
+    except Exception as e:  # noqa: BLE001
+        s.lg_msg = ("error", f"保存できませんでした。入れた内容は残っているので、もう一度押してください。（{type(e).__name__}）")
+
+
+def _on_delete(store, rec_id: str) -> None:
+    s = st.session_state
+    try:
+        if store is not None:
+            L.delete(store, rec_id)
+        s.lg_records = [r for r in s.lg_records if r["id"] != rec_id]
+        s.lg_msg = ("ok", "記録を削除しました。")
+    except Exception as e:  # noqa: BLE001
+        s.lg_msg = ("error", f"削除できませんでした。もう一度試してください。（{type(e).__name__}）")
+
+
+def _on_refresh() -> None:
+    _results.clear()
+    st.session_state.lg_at = 0
+
+
+def _pct(x) -> str:
+    return "−" if x is None else f"{100 * x:.1f}%"
+
+
+def _signed(v: int) -> str:
+    return f"<span class='{'good' if v > 0 else ''}'>{v:+,}円</span>" if v else "0円"
+
+
+def _group_table(d: pd.DataFrame, col: str, label: str) -> str:
+    h = (f"{TABLE}<tr><th>{label}</th><th class='num'>レース</th><th class='num'>的中率</th><th class='num'>回収率</th>"
+         "<th class='num'>投資</th><th class='num'>払戻</th><th class='num'>収支</th></tr>")
+    rows = [(k, L.summarize(g)) for k, g in d.groupby(col)]
+    rows = sorted(rows, key=lambda x: x[0], reverse=True) if col == "month" else sorted(rows, key=lambda x: -x[1]["stake"])
+    for k, s in rows:
+        if s["races"]:
+            h += (f"<tr><td>{html.escape(str(k))}</td><td class='num'>{s['races']:,}</td><td class='num'>{_pct(s['hit_rate'])}</td>"
+                  f"<td class='num'>{_pct(s['roi'])}</td><td class='num'>{s['stake']:,}</td><td class='num'>{s['payout']:,}</td>"
+                  f"<td class='num'>{_signed(s['profit'])}</td></tr>")
+    return h + "</table></div>"
+
+
+def _form(store) -> None:
+    s = st.session_state
+    s.setdefault("lg_date", _today())
+    c1, c2 = st.columns(2)
+    c1.date_input("日付（過去の日も選べます）", key="lg_date", min_value=FIRST_DAY, max_value=_today() + dt.timedelta(days=1))
+    c2.selectbox("レース", list(range(1, 13)), format_func=lambda r: f"{r}R", key="lg_race", filter_mode=None)
+    c1, c2 = st.columns(2)
+    c1.selectbox("場", list(STADIUMS), format_func=lambda x: f"{x:02d} {STADIUMS[x][0]}", key="lg_stadium", filter_mode=None)
+    c2.selectbox("買い方", list(L.BET_TYPES), key="lg_type", filter_mode=None)
+    st.text_area("買い目（空白か改行で区切る）", key="lg_text", placeholder="1-2-3 1-3-2\n1-23-234", height=100)
+    st.caption("「1-23-234」のように書くと、組み合わせを全部買った形になります。目ごとに金額を変える時は「1-2-3:500」と書きます。")
+    st.number_input("1点あたりの金額（円・入れなくてもよい）", key="lg_amount", min_value=100, step=100, value=None,
+                    placeholder=f"空のままなら{L.ASSUMED}円として計算")
+    if s.lg_text.strip():
+        try:
+            ls = L.parse_bets(s.lg_text, s.lg_type, int(s.lg_amount) if s.lg_amount else None)
+            st.markdown(f"<div class='small'>{len(ls)}点・合計 {sum(x.get('amount') or L.ASSUMED for x in ls):,}円</div>", unsafe_allow_html=True)
+        except ValueError as e:
+            st.markdown(f"<div class='warn'>{html.escape(str(e))}</div>", unsafe_allow_html=True)
+    st.button("記録する", type="primary", width="stretch", on_click=_on_add, args=(store,))
+
+
+def _summary(d: pd.DataFrame) -> None:
+    s = L.summarize(d)
+    wait = int((~d.settled).sum())
+    st.markdown(f"""<div class='card'><div class='label'>回収率</div><div class='big'>{_pct(s['roi'])}</div>
+<div>投資 {s['stake']:,}円 ／ 払戻 {s['payout']:,}円 ／ 収支 {_signed(s['profit'])}</div></div>
+<div class='card'><div class='label'>的中率（レース単位）</div><div class='big'>{_pct(s['hit_rate'])}</div>
+<div>{s['races']:,}レース中 {s['hit_races']:,}レース的中（買い目では {s['points']:,}点中 {s['hit_points']:,}点）</div></div>""", unsafe_allow_html=True)
+    notes = ["返還された分は、投資にも払戻にも入れていません。"]
+    if wait:
+        notes.append(f"結果待ちの{wait}件は、まだ計算に入れていません。")
+    if d.assumed.any():
+        notes.append(f"金額を入れていない買い目は、1点{L.ASSUMED}円として計算しています。")
+    st.markdown(f"<div class='small'>{' '.join(notes)}</div>", unsafe_allow_html=True)
+
+
+def _status(r) -> str:
+    if not r.settled:
+        return "結果待ち"
+    if not r.stake:
+        return "返還"
+    return f"{'🎯 的中' if r.hit else '不的中'} {r.payout - r.stake:+,}円"
+
+
+def _list(store, d: pd.DataFrame, records: list[dict]) -> None:
+    by_id = {r["id"]: r for r in records}
+    for r in d.head(LIST_MAX).itertuples():
+        rec = by_id[r.id]
+        with st.expander(f"{r.date[5:].replace('-', '/')} {r.place} {r.race_number}R {r.bet_type} {r.points}点　{_status(r)}"):
+            pays = ((rec.get("result") or {}).get("payouts") or {}).get(r.bet_type) or {}
+            tx = "　".join(f"{ln['combo']}（{ln['amount']:,}円）" if ln.get("amount") else ln["combo"] for ln in rec["lines"])
+            st.markdown(f"<div>{html.escape(tx)}</div><div class='small'>購入 {r.total:,}円{'（金額なしは100円で計算）' if r.assumed else ''}"
+                        f"{f' ／ 返還 {r.refund:,}円' if r.refund else ''}{f' ／ 払戻 {r.payout:,}円' if r.settled else ''}</div>"
+                        + (f"<div class='small'>結果：{'、'.join(f'{html.escape(k)}（{int(v):,}円）' for k, v in pays.items())}</div>" if pays else ""),
+                        unsafe_allow_html=True)
+            if st.checkbox("この記録を削除する", key=f"lg_c_{r.id}"):
+                st.button("削除（元に戻せません）", key=f"lg_d_{r.id}", on_click=_on_delete, args=(store, r.id))
+    if len(d) > LIST_MAX:
+        st.caption(f"新しい{LIST_MAX}件だけ表示しています（計算には{len(d):,}件全部が入っています）。")
+
+
+def render(store) -> None:
+    st.markdown("#### 収支")
+    if store is None:
+        st.error("保存先（Firebase）がまだ設定されていません。今入れた記録は、アプリを閉じると消えます。")
+    try:
+        records = _records(store)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"保存した記録を読み込めませんでした。時間をおいて開き直してください。（{type(e).__name__}）")
+        return                                          # 読めないまま入力させない（記録が無いように見えるため）
+    with st.expander("✏️ 買い目を記録する", expanded=True):
+        _form(store)
+    if "lg_msg" in st.session_state:
+        kind, text = st.session_state.pop("lg_msg")
+        (st.error if kind == "error" else st.success)(text)
+    if not records:
+        st.markdown("<div class='small'>まだ記録がありません。</div>", unsafe_allow_html=True)
+        return
+    try:
+        _attach_results(store, records)
+    except Exception as e:  # noqa: BLE001
+        st.warning(f"結果は計算できましたが、保存できませんでした。次に開いた時にやり直します。（{type(e).__name__}）")
+    d = L.table(records)
+    months = sorted(d.month.unique(), reverse=True)
+    c1, c2 = st.columns(2)
+    m = c1.selectbox("期間", ["全期間"] + months, key="lg_f_month", filter_mode=None)
+    t = c2.selectbox("買い方で絞る", ["全部"] + [x for x in L.BET_TYPES if x in set(d.bet_type)], key="lg_f_type", filter_mode=None)
+    d = d[((m == "全期間") | (d.month == m)) & ((t == "全部") | (d.bet_type == t))]
+    if d.empty:
+        st.markdown("<div class='small'>この条件の記録はありません。</div>", unsafe_allow_html=True)
+        return
+    _summary(d)
+    if L.summarize(d)["races"]:
+        for tab, (col, label) in zip(st.tabs(["月ごと", "場ごと", "買い方ごと"]), (("month", "月"), ("place", "場"), ("bet_type", "買い方"))):
+            tab.markdown(_group_table(d, col, label), unsafe_allow_html=True)
+    st.markdown("##### 記録")
+    st.button("最新の結果を確認", on_click=_on_refresh, width="stretch")
+    _list(store, d, records)

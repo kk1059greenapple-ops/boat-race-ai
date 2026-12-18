@@ -52,6 +52,10 @@ BOATRACE_NIGHTLY_DIR="$HOME/Library/Application Support/boat-race-ai-collector/r
 .venv/bin/python -m boatrace_ai.original --force --no-push --date 2026-12-06 --limit 3
 ```
 
+## 収支ページ
+
+買った買い目を入れると、結果と払戻を Boatrace Open API から取って、的中率（レース単位）・回収率・収支を出します（`ledger_page.py`・`boatrace_ai/ledger.py`）。記録は Firebase の `v2/ledger/bets/` に1件ずつ保存します。アプリを開ける人は誰でも見て消せるので、下の「閲覧できる人を本人だけにする」を設定してください。
+
 ## 秘密情報
 
 Firebase の URL・シークレットは `.streamlit/secrets.toml`（git に入れない）と Streamlit Cloud の Secrets、GitHub Actions の Secrets で扱います。形は `.streamlit/secrets.toml.example` を参照。

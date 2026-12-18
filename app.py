@@ -113,9 +113,14 @@ def odds_txt(x):
 
 # ------------------------------------------------------------------ 1. レースを選ぶ
 st.markdown("### 🚤 ボートレース予想AI")
-if st.radio("ページ", ["予想", "成績"], horizontal=True, label_visibility="collapsed") == "成績":
+page = st.radio("ページ", ["予想", "成績", "収支"], horizontal=True, label_visibility="collapsed")
+if page == "成績":
     import perf_page
     perf_page.render()
+    st.stop()
+if page == "収支":
+    import ledger_page
+    ledger_page.render(firebase())
     st.stop()
 c1, c2 = st.columns([1, 1])
 date = c1.date_input("日付", value=dt.datetime.now(JST).date())
