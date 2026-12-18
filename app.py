@@ -12,6 +12,7 @@ import streamlit as st
 from boatrace_ai import fetch, predict as P, recommend as RC
 from boatrace_ai.boat_colors import badge, combo_html
 from boatrace_ai import manshu_odds as MO
+from boatrace_ai import notify_backup as NB
 from boatrace_ai.codes import STADIUMS, WIND_DIRECTION
 from boatrace_ai.race_state import RaceState
 from boatrace_ai.storage import FirebaseStore
@@ -96,6 +97,15 @@ def firebase():
         return None
 
 
+def discord_url() -> str | None:
+    try:
+        return st.secrets["discord"]["webhook_url"]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+NB.start(firebase(), discord_url())        # Mac が止まっている時だけ、代わりに通知の見回りをする
+
 if "rs" not in st.session_state:
     st.session_state.rs = RaceState(program_cache(), firebase())
     st.session_state.results = {}   # key -> {"pred":..., "calc_odds":...}
@@ -116,6 +126,7 @@ st.markdown("### 🚤 ボートレース予想AI")
 page = st.radio("ページ", ["予想", "成績", "収支", "シミュレーション"], horizontal=True, label_visibility="collapsed")
 if page == "成績":
     import perf_page
+    st.markdown(f"<div class='small'>{html.escape(NB.status_text())}</div>", unsafe_allow_html=True)
     perf_page.render()
     st.stop()
 if page == "収支":

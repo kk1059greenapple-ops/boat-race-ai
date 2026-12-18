@@ -22,6 +22,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import requests
@@ -40,6 +41,24 @@ log = logging.getLogger("boatrace_ai.fetch")
 
 class FetchStopped(RuntimeError):
     """連続エラーで取得を止めた。"""
+
+
+class Refused(FetchStopped):
+    """サイトに断られた（403・429・503）。one_try の中だけで出る。"""
+
+
+_mode = threading.local()
+
+
+@contextmanager
+def one_try():
+    """この中（このスレッドだけ）では取り直さない。断られたらすぐ Refused。
+    画面のボタンと共通の「連続エラー」にも数えない（見回りが断られても、画面の検索まで止めないため）。"""
+    _mode.one_try = True
+    try:
+        yield
+    finally:
+        _mode.one_try = False
 
 
 class PoliteClient:
@@ -76,6 +95,13 @@ class PoliteClient:
                 if status == 200:
                     PoliteClient._errors = 0
                     return r.text
+                if getattr(_mode, "one_try", False):
+                    log.warning("HTTP %s %s（取り直さない）", status, url)
+                    if status == 404:
+                        raise FileNotFoundError(url)
+                    if status in (403, 429, 503):
+                        raise Refused(f"HTTP {status}")
+                    raise requests.RequestException(f"HTTP {status}")
                 PoliteClient._errors += 1
                 log.warning("HTTP %s %s (連続エラー %d)", status, url, PoliteClient._errors)
                 if status in (429, 503):

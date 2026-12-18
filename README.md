@@ -56,6 +56,14 @@ BOATRACE_NIGHTLY_DIR="$HOME/Library/Application Support/boat-race-ai-collector/r
 
 艇番を選んで買い目を一覧に足し、目ごとの金額を入れて記録すると、結果と払戻を Boatrace Open API から取って、的中率（レース単位）・回収率・収支を出します（`ledger_page.py`・`boatrace_ai/ledger.py`）。記録は Firebase の `v2/ledger/bets/` に1件ずつ、ユーザーの名前は `v2/ledger/users/` に保存します（名前を選ぶだけで、パスワードはありません）。アプリを開ける人は誰でも見て消せるので、下の「閲覧できる人を本人だけにする」を設定してください。
 
+## Mac が止まっている時の通知（試し）
+
+Mac は見回りのたびに、合図と今日の記録を `heartbeat` ブランチに置きます。15分以上合図が無いと、アプリ（Streamlit）が代わりに10分ごとに見回って Discord に送ります（`boatrace_ai/notify_backup.py`）。
+
+- 使うには、Streamlit の Secrets に `[discord]` の `webhook_url` を入れます。無い時は見回りません。
+- boaters に一度でも断られたら、その日はやめて Discord に1回知らせます。
+- アプリが起きている間だけ動きます。今の様子は「成績」ページの一番上に出ます。
+
 ## シミュレーション
 
 「予想」の買い目の下の「シミュレーション」ボタンで、予算と配分のしかたを決めて保存できます（実際には買いません）。保存したものは「シミュレーション」ページで、確定した払戻を使って回収率・的中率を出します（`sim_page.py`・`boatrace_ai/simulation.py`。保存先は Firebase の `v2/ledger/sims/`。ユーザーは収支ページと共通）。記録の中の「この買い目を買った」で、金額をそのまま、または目ごとに直して、同じ人の収支に追加できます。

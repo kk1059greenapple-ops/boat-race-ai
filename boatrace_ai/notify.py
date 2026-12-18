@@ -47,6 +47,7 @@ POINTS = (6, 10)
 MANSHU_MIN = 0.20     # 万舟確率（AI）と万舟確率特化（オッズ込み）が両方これ以上なら知らせる（2026-12-16 持ち主の指示。前は特化だけ）
 NO_ORIGINAL = {3}      # オリジナル展示がもともと無い場（江戸川）
 GITHUB_REPO = "kk1059greenapple-ops/boat-race-ai"
+HEARTBEAT_BRANCH, HEARTBEAT_FILE = "heartbeat", "heartbeat.json"   # Mac が見回った合図（notify_backup.py がアプリから読む）
 APP_URL = "https://boat-race-ai-icrbmhv7bnevivytxq46bk.streamlit.app/"
 
 log = logging.getLogger("boatrace_ai.notify")
@@ -67,15 +68,15 @@ def _closed(pg, date: str) -> dt.datetime | None:
     return t.replace(tzinfo=JST) if t.tzinfo is None else t
 
 
-def candidates(programs: list, date: str, now: dt.datetime) -> list:
-    """締切まで MIN_LEFT〜WINDOW_MIN 分のレース（締切の早い順）。"""
+def candidates(programs: list, date: str, now: dt.datetime, window: int = WINDOW_MIN) -> list:
+    """締切まで MIN_LEFT〜window 分のレース（締切の早い順）。"""
     out = []
     for pg in programs:
         c = _closed(pg, date)
         if c is None:
             continue
         left = (c - now).total_seconds() / 60
-        if MIN_LEFT <= left <= WINDOW_MIN:
+        if MIN_LEFT <= left <= window:
             out.append((c, pg))
     return [pg for _, pg in sorted(out, key=lambda x: x[0])]
 
@@ -220,11 +221,34 @@ def save_state(date: str, st: dict) -> None:
     json.dump(st, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
-def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
+def beat(now: dt.datetime | None = None) -> bool:
+    """見回った合図と今日の記録を GitHub の heartbeat ブランチに置く。毎回1コミットだけに置き換えるので、履歴は増えず main も変わらない。"""
+    now = now or dt.datetime.now(JST)
+    date = now.date().isoformat()
+    text = json.dumps({"at": now.isoformat(timespec="seconds"), "date": date, "state": load_state(date)}, ensure_ascii=False)
+
+    def git(*a, stdin=None):
+        return subprocess.run(["git", "-c", "user.name=github-actions[bot]",
+                               "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", *a],
+                              cwd=ROOT, input=stdin, capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    try:
+        blob = git("hash-object", "-w", "--stdin", stdin=text)
+        tree = git("mktree", stdin=f"100644 blob {blob}\t{HEARTBEAT_FILE}\n")
+        commit = git("commit-tree", tree, "-m", "heartbeat")
+        git("push", "-q", "-f", "origin", f"{commit}:refs/heads/{HEARTBEAT_BRANCH}")
+        return True
+    except (subprocess.SubprocessError, OSError) as e:
+        log.warning("見回りの合図を置けませんでした（%s）", type(e).__name__)
+        return False
+
+
+def run(now: dt.datetime | None = None, dry_run: bool = False, io=None) -> dict:
+    """io：アプリの代わりの見回り（notify_backup.py）の時だけ。記録の読み書き・送り方・見る範囲を差し替える。"""
+    send_, window = (io.send, io.window) if io else (send, WINDOW_MIN)
     now = now or dt.datetime.now(JST)
     date = now.date().isoformat()
     prog = N.programs(date)
-    if not prog:                     # Open API に出走表が無い日は boaters から取る（2026-12-11 持ち主の指示）
+    if not prog and io is None:      # Open API に出走表が無い日は boaters から取る（2026-12-11 持ち主の指示）
         log.info("%s：Open API に出走表が無いので、boaters から取ります", date)
         try:
             PB.collect_day(date)
@@ -235,11 +259,11 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         log.warning("%s の出走表がまだありません", date)
         return {"date": date, "checked": 0, "sent": 0}
     programs = [pg for pg, _ in N.records_from_open(prog, None)]
-    st = load_state(date)
+    st = io.load(date) if io else load_state(date)
     st.setdefault("judged", {})
-    todo = [pg for pg in candidates(programs, date, now) if f"{pg.stadium}-{pg.race_number}" not in st["judged"]
+    todo = [pg for pg in candidates(programs, date, now, window) if f"{pg.stadium}-{pg.race_number}" not in st["judged"]
             and (f"{pg.stadium}-{pg.race_number}" not in st["sent"] or f"{pg.stadium}-{pg.race_number}" not in st["sent_manshu"])]
-    log.info("%s：締切まで%d分以内で、まだ知らせていないレース %d", now.strftime("%H:%M"), WINDOW_MIN, len(todo))
+    log.info("%s：締切まで%d分以内で、まだ知らせていないレース %d", now.strftime("%H:%M"), window, len(todo))
     assets, sent, checked, changed = None, 0, 0, False
     for pg in todo:
         key = f"{pg.stadium}-{pg.race_number}"
@@ -257,6 +281,12 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
             continue
         except (fetch.FetchStopped, requests.RequestException) as e:
             log.error("boaters から読めませんでした（%s）。今回はここで止めます", e)
+            if io:
+                if isinstance(e, fetch.Refused):         # 断られたら、アプリの見回りはその日やめる
+                    st["stopped"], changed = f"{now:%H:%M} {e}", True
+                    send_(f"【お知らせ】アプリの代わりの見回りが、boaters に断られました（{now:%H:%M}）。今日はアプリからの通知を止めます。"
+                          "Mac を開くと、Mac の見回りが再開します。")
+                break
             if not st.get("warned") and not dry_run:
                 send(f"【お知らせ】boaters から展示・オッズが読めませんでした（{now:%H:%M}）。今日の条件の通知が止まっているかもしれません。")
                 st["warned"], changed = True, True
@@ -277,7 +307,7 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
                      "−" if mo is None else f"{100 * mo:.0f}%", "・".join(conds) or "なし")
             if manshu_hit(mo, pr.manshu):
                 text = manshu_message(pg, closed, mo, conds, ex, pr.manshu)
-                ok = send(text) if not dry_run else (print(text) or False)
+                ok = send_(text) if not dry_run else (print(text) or False)
                 if ok or dry_run:
                     sent += 1
                 if not dry_run:
@@ -290,14 +320,14 @@ def run(now: dt.datetime | None = None, dry_run: bool = False) -> dict:
         if not hits:
             continue
         text = message(pg, ex, closed, hits, dt.datetime.fromtimestamp(t, JST))
-        ok = send(text) if not dry_run else (print(text) or False)
+        ok = send_(text) if not dry_run else (print(text) or False)
         if ok or dry_run:
             sent += 1
         if not dry_run:
             st["sent"][key] = {"at": now.isoformat(timespec="minutes"), "hits": hits, "ok": ok}
             changed = True
     if changed:
-        save_state(date, st)
+        io.save(date, st) if io else save_state(date, st)
     return {"date": date, "checked": checked, "sent": sent}
 
 
@@ -321,6 +351,8 @@ def main(argv=None):
         return 0 if ok else 1
     now = dt.datetime.fromisoformat(a.now).replace(tzinfo=JST) if a.now else None
     print(run(now, dry_run=a.dry_run))
+    if os.environ.get("NOTIFY_VIA_GITHUB") == "1" and not a.dry_run and not a.now:
+        beat()
 
 
 if __name__ == "__main__":
