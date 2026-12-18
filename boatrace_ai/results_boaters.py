@@ -96,6 +96,36 @@ def parse_result(state: dict) -> dict | None:
             "water_temp": res.get("waterDegree"), "trifecta": tri, "boats": boats}
 
 
+# 買い方（Open API の名前）→ boaters の項目名の終わり
+PAYOUT_KEYS = {"trifecta": "3t", "trio": "3f", "exacta": "2t", "quinella": "2f", "quinella_place": "W", "win": "1t", "place": "1f"}
+
+
+def live_race(state: dict, stadium: int, race_number: int) -> tuple[dict, bool] | None:
+    """結果のページ → (Open API の結果1レース分の形, 確定したか)。まだ払戻が無ければ None。シミュレーションの当日の答え合わせ用。
+    boaters は払戻を先に出し（締切の約10分後）、着順は後から入る（約25分後）。着順がそろうまでは F・L・欠場の返還が
+    分からないので「確定」にしない。中止は boats・payouts が空で、確定。"""
+    res = next((v for k, v in state.items() if k.startswith("CrawledRaceResult:") and isinstance(v, dict)), None)
+    if not res:
+        return None
+    out = {"race_stadium_number": stadium, "race_number": race_number, "boats": [], "payouts": {}}
+    if res.get("isSuspended"):
+        return out, True
+    for api, k in PAYOUT_KEYS.items():
+        out["payouts"][api] = [{"combination": _combo(str(res[f"winningNumber{k}{i}"])), "payout": res[f"resultPayout{k}{i}"]}
+                               for i in range(1, 6) if res.get(f"winningNumber{k}{i}") and res.get(f"resultPayout{k}{i}")]
+    if not out["payouts"]["trifecta"]:
+        return None
+    racers = [fetch._deref(state, r) or {} for r in res.get("racers") or []]
+    out["boats"] = [{"racer_boat_number": r["boatNumber"], "racer_place_number": place_number(r.get("chakuPosition"))}
+                    for r in racers if r.get("boatNumber") is not None]
+    return out, len(out["boats"]) == 6 and all(b["racer_place_number"] for b in out["boats"])
+
+
+def fetch_live(date: str, stadium: int, race_number: int) -> tuple[dict, bool] | None:
+    html = fetch.client().get(fetch.race_url(date, stadium, race_number) + "/race-result")
+    return live_race(fetch.apollo_state(html), stadium, race_number)
+
+
 # ------------------------------------------------------------------ 取得
 def collect_day(date: str, races: list[tuple[int, int]], keep_going: Callable[[], bool] = lambda: True) -> dict:
     """その日の全レースの結果とオッズを取る。keep_going() が False になったら、取れた分を保存して止める。"""

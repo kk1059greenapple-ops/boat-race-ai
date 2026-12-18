@@ -5,6 +5,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from boatrace_ai import ledger as L
+from boatrace_ai import results_boaters as RBS
 from boatrace_ai import simulation as S
 from tests.test_ledger import DAY, TODAY, Fake, _click
 
@@ -112,3 +113,69 @@ def test_panel_without_odds_and_manual():
     _click(at, "この配分で保存")
     r = next(iter(store.t[L.SIMS].values()))
     assert {x["combo"]: x["amount"] for x in r["lines"]} == {"2-1-4": 100, "2-4-1": 700} and r["user"] == L.NO_USER
+
+
+def _state(places, combo="241", payout=3300, suspended=False):
+    s = {"CrawledRaceResult:1": {"isSuspended": suspended, "winningNumber3t1": combo, "resultPayout3t1": payout,
+                                 "winningNumberW1": "24", "resultPayoutW1": 160, "winningNumberW2": "12", "resultPayoutW2": 110,
+                                 "racers": [{"__ref": f"R:{i}"} for i in range(len(places))]}}
+    for i, p in enumerate(places):
+        s[f"R:{i}"] = {"boatNumber": i + 1, "chakuPosition": p}
+    return s
+
+
+def _rec(*combos):
+    return L.new_record("2026-12-18", 3, 1, "3連単", [{"combo": c, "amount": 1000} for c in combos], "none")
+
+
+def test_live_result_provisional_then_final():
+    live = lambda *a, **k: L.live_result(RBS.live_race(_state(*a, **k), 3, 1), r, TODAY)
+    r = _rec("2-4-1", "2-5-1")
+    assert live([], combo=None, payout=None) is None and RBS.live_race({}, 3, 1) is None
+    r["result"] = live([])                                        # 払戻だけ出た
+    assert r["result"]["provisional"] and L.waiting(r) and r["result"]["payouts"]["拡連複"] == {"2-4": 160, "1-2": 110}
+    s = L.settle(r)
+    assert (s["hit"], s["payout"], s["refund"]) == (True, 33000, 0)
+    assert live(["3", "1", "4", "2", None, "5"])["provisional"]   # 着順が一部だけ
+    r["result"] = live(["3", "1", "4", "2", "Ｆ", "5"])
+    assert not L.waiting(r) and L.settle(r)["refund"] == 1000     # 5号艇の分は返還になる
+    r["result"] = live([], combo=None, payout=None, suspended=True)
+    assert not L.waiting(r) and L.settle(r)["refund"] == 2000
+
+
+def test_live_update_waits_and_limits_requests(monkeypatch):
+    import sim_page
+    sim_page._live.clear()
+    calls, now = [], [1_000_000.0]
+    monkeypatch.setattr(sim_page.LP, "_today", lambda: TODAY)
+    monkeypatch.setattr(sim_page, "_closed", lambda d: {(3, 1): now0})
+    state = [_state([], combo=None, payout=None)]
+    monkeypatch.setattr(RBS, "fetch_live", lambda d, s, r: calls.append((d, s, r)) or RBS.live_race(state[0], s, r))
+    now0, store = now[0], Fake()
+    recs = [_rec("2-4-1"), _rec("1-2-3")]
+    old = dict(_rec("2-4-1"), date="2026-12-10")
+    up = lambda dt_: sim_page._live_update(store, recs + [old], now0 + dt_)
+    assert not up(-600) and not up(300) and calls == []           # 発走前・直後は行かない
+    assert not up(600) and not up(601) and len(calls) == 1        # 同じ区切りでは1回、同じレースは1回
+    state[0] = _state([])
+    assert up(840) and len(calls) == 2 and store.t[L.SIMS][recs[0]["id"]]["result"]["provisional"]
+    state[0] = _state(["3", "1", "4", "2", "5", "6"])
+    assert up(1500) and len(calls) == 3 and not L.waiting(recs[0])
+    assert not up(3000) and len(calls) == 3                       # 確定したら、もう行かない
+
+
+def test_page_shows_live_result(monkeypatch):
+    import ledger_page
+    import sim_page
+    sim_page._live.clear(), sim_page._closed.clear()
+    today = ledger_page._today().isoformat()
+    monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None if kind == "results" else {"programs": [
+        {"race_stadium_number": 3, "race_number": 1, "race_closed_at": f"{today} 00:00:00"}]})
+    monkeypatch.setattr(sim_page.time, "time", lambda: sim_page._closed(today)[(3, 1)] + 700)
+    monkeypatch.setattr(RBS, "fetch_live", lambda d, s, r: RBS.live_race(_state([]), s, r))
+    store = Fake()
+    r = dict(_rec("2-4-1"), date=today, set_name="本命", method=S.FLAT)
+    L.save(store, r, L.SIMS)
+    at = _open(_page, store)
+    assert any("🎯 的中 +32,000円（速報）" in e.label for e in at.expander)
+    assert "3300.0%" in " ".join(m.value for m in at.markdown)

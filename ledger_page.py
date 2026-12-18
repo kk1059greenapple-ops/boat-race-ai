@@ -50,7 +50,7 @@ def _records(store, path: str = L.PATH) -> list[dict]:
 
 def _attach_results(store, records: list[dict], path: str = L.PATH) -> None:
     """結果がまだの記録に結果を付ける。付いたら保存して、次からは取りに行かない。"""
-    wait = [r for r in records if not r.get("result") and r["date"] <= _today().isoformat()]
+    wait = [r for r in records if L.waiting(r) and r["date"] <= _today().isoformat()]
     for date in sorted({r["date"] for r in wait}):
         try:
             day = _results(date)
@@ -240,19 +240,19 @@ def _at(ln: dict) -> str:
     return f"・{ln['odds']:,.1f}倍" if ln.get("odds") else ""
 
 
-def _status(r) -> str:
+def _status(r, rec: dict) -> str:
     if not r.settled:
         return "結果待ち"
     if not r.stake:
         return "返還"
-    return f"{'🎯 的中' if r.hit else '不的中'} {r.payout - r.stake:+,}円"
+    return f"{'🎯 的中' if r.hit else '不的中'} {r.payout - r.stake:+,}円{'（速報）' if L.waiting(rec) else ''}"
 
 
 def _list(store, d: pd.DataFrame, records: list[dict], path: str = L.PATH) -> None:
     by_id = {r["id"]: r for r in records}
     for r in d.head(LIST_MAX).itertuples():
         rec = by_id[r.id]
-        with st.expander(f"{r.date[5:].replace('-', '/')} {r.place} {r.race_number}R {rec.get('set_name') or r.bet_type} {r.points}点　{_status(r)}"):
+        with st.expander(f"{r.date[5:].replace('-', '/')} {r.place} {r.race_number}R {rec.get('set_name') or r.bet_type} {r.points}点　{_status(r, rec)}"):
             pays = ((rec.get("result") or {}).get("payouts") or {}).get(r.bet_type) or {}
             tx = "　".join(f"{ln['combo']}（{ln['amount']:,}円{_at(ln)}）" if ln.get("amount") else ln["combo"] for ln in rec["lines"])
             st.markdown(f"<div>{html.escape(tx)}</div><div class='small'>購入 {r.total:,}円{'（金額なしは100円で計算）' if r.assumed else ''}"

@@ -5,7 +5,8 @@
 - 保存先は Firebase の v2/ledger/bets/{id}。1件ずつ書くので、別の端末で入れた記録を消さない。
 - 人ごとに分ける（2026-12-18 持ち主の指示）：v2/ledger/users/{id} に {"id", "name"}。記録の "user" がその id。
   パスワードは無いので、名前を選べば誰の記録でも見られる。
-- 結果と払戻は Boatrace Open API（GitHub 上の公開データ。全部の買い方の払戻がある）。boaters には行かない。
+- 結果と払戻は Boatrace Open API（GitHub 上の公開データ。全部の買い方の払戻がある）。収支の記録では boaters に行かない。
+  シミュレーションだけは、当日の結果を boaters からも取る（live_result。2026-12-18 持ち主の指示）。
   結果が確定したら記録にも書いておき、次からは取りに行かない。
 """
 from __future__ import annotations
@@ -105,6 +106,23 @@ def find_result(day: dict | None, rec: dict, today: dt.date) -> dict | None:
     if x is not None and (today - dt.date.fromisoformat(rec["date"])).days >= 2:
         return {"cancelled": True, "payouts": {}, "refund_boats": []}
     return None
+
+
+def live_result(live: tuple[dict, bool] | None, rec: dict, today: dt.date) -> dict | None:
+    """boaters の結果（results_boaters.live_race）から。着順がそろう前は "provisional"（速報）を付け、後で取り直す。"""
+    if live is None:
+        return None
+    race, final = live
+    if final and not race["boats"]:
+        return {"cancelled": True, "payouts": {}, "refund_boats": []}
+    res = find_result({"results": [race]}, rec, today)
+    return res if res is None or final else dict(res, provisional=True)
+
+
+def waiting(rec: dict) -> bool:
+    """結果がまだ、または速報のまま。"""
+    res = rec.get("result")
+    return not res or bool(res.get("provisional"))
 
 
 def _key(combination: str, bet_type: str) -> str:
