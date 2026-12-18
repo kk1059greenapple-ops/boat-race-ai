@@ -1,8 +1,10 @@
 """収支の記録（2026-12-18 持ち主の指示）。買い目の読み取り・答え合わせ・集計・保存。画面は ledger_page.py。
 
-- 1件＝1レース×1つの買い方：{"id", "date", "stadium", "race_number", "bet_type", "lines": [{"combo", "amount"}], "created_at", "result"}
+- 1件＝1レース×1つの買い方：{"id", "date", "stadium", "race_number", "bet_type", "lines": [{"combo", "amount"}], "created_at", "result", "user"}
   amount は1点あたりの円。入れなかった時は無し（計算では ASSUMED 円とみなす）。
 - 保存先は Firebase の v2/ledger/bets/{id}。1件ずつ書くので、別の端末で入れた記録を消さない。
+- 人ごとに分ける（2026-12-18 持ち主の指示）：v2/ledger/users/{id} に {"id", "name"}。記録の "user" がその id。
+  パスワードは無いので、名前を選べば誰の記録でも見られる。
 - 結果と払戻は Boatrace Open API（GitHub 上の公開データ。全部の買い方の払戻がある）。boaters には行かない。
   結果が確定したら記録にも書いておき、次からは取りに行かない。
 """
@@ -19,6 +21,9 @@ import pandas as pd
 from .codes import STADIUMS
 
 PATH = "v2/ledger/bets"
+USERS = "v2/ledger/users"
+NO_USER = "none"              # 人ごとに分ける前に入れた記録
+NAME_MAX = 20
 ASSUMED = 100                 # 金額を入れなかった時、1点いくらとみなすか
 REFUND_PLACES = {14, 15, 16}  # F・L・欠場：その艇を含む目は返還
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -74,10 +79,10 @@ def check_amount(amount: int | None) -> None:
         raise ValueError("金額は100円単位で入れてください。")
 
 
-def new_record(date: str, stadium: int, race_number: int, bet_type: str, lines: list[dict]) -> dict:
+def new_record(date: str, stadium: int, race_number: int, bet_type: str, lines: list[dict], user: str = NO_USER) -> dict:
     now = dt.datetime.now(JST)
     return {"id": f"{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}", "date": date, "stadium": int(stadium),
-            "race_number": int(race_number), "bet_type": bet_type, "lines": lines,
+            "race_number": int(race_number), "bet_type": bet_type, "lines": lines, "user": user,
             "created_at": now.isoformat(timespec="seconds")}
 
 
@@ -169,3 +174,36 @@ def delete(store, rec_id: str) -> None:
     if not re.fullmatch(r"[0-9a-f-]+", rec_id):        # 空だと全部消えるので、番号の形だけ通す
         raise ValueError("記録の番号が正しくありません")
     store.delete(f"{PATH}/{rec_id}")
+
+
+# ---------------------------------------------------------------- ユーザー
+def clean_name(name: str, users: list[dict], own_id: str | None = None) -> str:
+    """名前を整える。空・長すぎ・ほかの人と同じ名前は ValueError。"""
+    n = " ".join(unicodedata.normalize("NFKC", name or "").split())
+    if not n:
+        raise ValueError("名前を入れてください。")
+    if len(n) > NAME_MAX:
+        raise ValueError(f"名前は{NAME_MAX}文字までにしてください。")
+    if any(u["name"] == n and u["id"] != own_id for u in users):
+        raise ValueError(f"「{n}」はもう登録されています。")
+    return n
+
+
+def new_user(name: str, users: list[dict]) -> dict:
+    return {"id": uuid.uuid4().hex[:12], "name": clean_name(name, users),
+            "created_at": dt.datetime.now(JST).isoformat(timespec="seconds")}
+
+
+def load_users(store) -> list[dict]:
+    d = store.get(USERS) or {}
+    return sorted((u for u in d.values() if isinstance(u, dict) and u.get("name")), key=lambda u: u.get("created_at", ""))
+
+
+def save_user(store, user: dict) -> None:
+    store.put(f"{USERS}/{user['id']}", user)
+
+
+def delete_user(store, user_id: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{12}", user_id):
+        raise ValueError("ユーザーの番号が正しくありません")
+    store.delete(f"{USERS}/{user_id}")

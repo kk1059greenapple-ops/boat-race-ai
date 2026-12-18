@@ -37,7 +37,8 @@ def _today() -> dt.date:
 def _records(store) -> list[dict]:
     s = st.session_state
     if store is not None and time.time() - s.get("lg_at", 0) > RELOAD_SEC:
-        s.lg_records, s.lg_at = L.load_all(store), time.time()
+        s.lg_records, s.lg_users, s.lg_at = L.load_all(store), L.load_users(store), time.time()
+    s.setdefault("lg_users", [])
     return s.setdefault("lg_records", [])
 
 
@@ -57,7 +58,7 @@ def _attach_results(store, records: list[dict]) -> None:
                     L.save(store, r)
 
 
-def _on_add(store) -> None:
+def _on_add(store, user: str) -> None:
     s = st.session_state
     try:
         lines = L.parse_bets(s.lg_text, s.lg_type, int(s.lg_amount) if s.lg_amount else None)
@@ -68,7 +69,7 @@ def _on_add(store) -> None:
             races = None
         if races is not None and (s.lg_stadium, s.lg_race) not in races:
             raise ValueError(f"{date} の{STADIUMS[s.lg_stadium][0]} {s.lg_race}R は開催が見つかりません。日付と場を確かめてください。")
-        rec = L.new_record(date, s.lg_stadium, s.lg_race, s.lg_type, lines)
+        rec = L.new_record(date, s.lg_stadium, s.lg_race, s.lg_type, lines, user)
         if store is not None:
             L.save(store, rec)
         s.setdefault("lg_records", []).append(rec)
@@ -78,6 +79,76 @@ def _on_add(store) -> None:
         s.lg_msg = ("error", str(e))
     except Exception as e:  # noqa: BLE001
         s.lg_msg = ("error", f"保存できませんでした。入れた内容は残っているので、もう一度押してください。（{type(e).__name__}）")
+
+
+def _failed(what: str, e: Exception) -> tuple[str, str]:
+    return ("error", str(e) if isinstance(e, ValueError) else f"{what}できませんでした。もう一度試してください。（{type(e).__name__}）")
+
+
+def _on_add_user(store) -> None:
+    s = st.session_state
+    try:
+        u = L.new_user(s.lg_new_name, s.lg_users)
+        if store is not None:
+            L.save_user(store, u)
+        s.lg_users = s.lg_users + [u]
+        s.lg_user, s.lg_new_name = u["id"], ""
+        s.lg_msg = ("ok", f"「{u['name']}」を追加しました。")
+    except Exception as e:  # noqa: BLE001
+        s.lg_msg = _failed("追加", e)
+
+
+def _on_rename(store, user: dict) -> None:
+    s = st.session_state
+    try:
+        u = dict(user, name=L.clean_name(s[f"lg_name_{user['id']}"], s.lg_users, user["id"]))
+        if store is not None:
+            L.save_user(store, u)
+        s.lg_users = [u if x["id"] == u["id"] else x for x in s.lg_users]
+        s.lg_msg = ("ok", f"名前を「{u['name']}」に変えました。")
+    except Exception as e:  # noqa: BLE001
+        s.lg_msg = _failed("変更", e)
+
+
+def _on_delete_user(store, user: dict) -> None:
+    s = st.session_state
+    try:
+        if store is not None:
+            if any(r.get("user") == user["id"] for r in L.load_all(store)):   # ほかの端末で入れた記録が残っていないか
+                s.lg_at = 0
+                raise ValueError("この人の記録が残っているので削除できません。先に記録を削除してください。")
+            L.delete_user(store, user["id"])
+        s.lg_users = [x for x in s.lg_users if x["id"] != user["id"]]
+        s.lg_msg = ("ok", f"「{user['name']}」を削除しました。")
+    except Exception as e:  # noqa: BLE001
+        s.lg_msg = _failed("削除", e)
+
+
+def _pick_user(store, records: list[dict]) -> str | None:
+    """誰の収支かを選ぶ。選んだ人は URL（?user=番号）に残し、開き直しても同じ人のままにする。"""
+    s = st.session_state
+    names = {u["id"]: u["name"] for u in s.lg_users}
+    if any(r.get("user", L.NO_USER) not in names for r in records):
+        names[L.NO_USER] = "名前なし"
+    ids = list(names)
+    if s.get("lg_user") not in ids:
+        s.pop("lg_user", None)
+        if ids:
+            q = st.query_params.get("user")
+            s.lg_user = q if q in ids else ids[0]
+    user = st.selectbox("誰の収支？", ids, format_func=names.get, key="lg_user", filter_mode=None) if ids else None
+    if user and st.query_params.get("user") != user:
+        st.query_params["user"] = user
+    with st.expander("👤 ユーザーを追加・変更する", expanded=not ids):
+        st.text_input("追加する人の名前", key="lg_new_name", max_chars=L.NAME_MAX)
+        st.button("ユーザーを追加", on_click=_on_add_user, args=(store,), width="stretch")
+        me = next((u for u in s.lg_users if u["id"] == user), None)
+        if me:
+            st.text_input(f"「{me['name']}」の名前を変える", value=me["name"], key=f"lg_name_{me['id']}", max_chars=L.NAME_MAX)
+            st.button("名前を変更", on_click=_on_rename, args=(store, me), width="stretch")
+            if not any(r.get("user") == me["id"] for r in records):
+                st.button(f"「{me['name']}」を削除（記録が無い人だけ）", on_click=_on_delete_user, args=(store, me), width="stretch")
+    return user
 
 
 def _on_delete(store, rec_id: str) -> None:
@@ -117,7 +188,7 @@ def _group_table(d: pd.DataFrame, col: str, label: str) -> str:
     return h + "</table></div>"
 
 
-def _form(store) -> None:
+def _form(store, user: str) -> None:
     s = st.session_state
     s.setdefault("lg_date", _today())
     c1, c2 = st.columns(2)
@@ -136,7 +207,7 @@ def _form(store) -> None:
             st.markdown(f"<div class='small'>{len(ls)}点・合計 {sum(x.get('amount') or L.ASSUMED for x in ls):,}円</div>", unsafe_allow_html=True)
         except ValueError as e:
             st.markdown(f"<div class='warn'>{html.escape(str(e))}</div>", unsafe_allow_html=True)
-    st.button("記録する", type="primary", width="stretch", on_click=_on_add, args=(store,))
+    st.button("記録する", type="primary", width="stretch", on_click=_on_add, args=(store, user))
 
 
 def _summary(d: pd.DataFrame) -> None:
@@ -188,13 +259,20 @@ def render(store) -> None:
     except Exception as e:  # noqa: BLE001
         st.error(f"保存した記録を読み込めませんでした。時間をおいて開き直してください。（{type(e).__name__}）")
         return                                          # 読めないまま入力させない（記録が無いように見えるため）
-    with st.expander("✏️ 買い目を記録する", expanded=True):
-        _form(store)
+    user = _pick_user(store, records)
+    if user:
+        with st.expander("✏️ 買い目を記録する", expanded=True):
+            _form(store, user)
     if "lg_msg" in st.session_state:
         kind, text = st.session_state.pop("lg_msg")
         (st.error if kind == "error" else st.success)(text)
+    if not user:
+        st.markdown("<div class='small'>名前を入れて「ユーザーを追加」を押すと、その人の収支を記録できます。</div>", unsafe_allow_html=True)
+        return
+    known = {u["id"] for u in st.session_state.lg_users}
+    records = [r for r in records if (r.get("user") if r.get("user") in known else L.NO_USER) == user]
     if not records:
-        st.markdown("<div class='small'>まだ記録がありません。</div>", unsafe_allow_html=True)
+        st.markdown("<div class='small'>この人の記録はまだありません。</div>", unsafe_allow_html=True)
         return
     try:
         _attach_results(store, records)

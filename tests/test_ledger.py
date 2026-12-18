@@ -19,6 +19,14 @@ DAY = {"results": [
 TODAY = dt.date(2026, 12, 18)
 
 
+@pytest.fixture(autouse=True)
+def _no_cache():
+    """前のテストで取った結果・開催を使い回さない。"""
+    import ledger_page
+    ledger_page._results.clear()
+    ledger_page._races.clear()
+
+
 def combos(text, t="3連単", a=None):
     return [x["combo"] for x in L.parse_bets(text, t, a)]
 
@@ -67,17 +75,24 @@ def test_summary_counts_a_race_once():
 
 
 class Fake:
+    """パスごとの入れ物（Firebase の代わり）。"""
     def __init__(self):
-        self.d = {}
+        self.t = {L.PATH: {}, L.USERS: {}}
+
+    @property
+    def d(self):
+        return self.t[L.PATH]
 
     def get(self, path):
-        return copy.deepcopy(self.d) or None
+        return copy.deepcopy(self.t[path]) or None
 
     def put(self, path, v):
-        self.d[path.rsplit("/", 1)[1]] = copy.deepcopy(v)
+        p, i = path.rsplit("/", 1)
+        self.t[p][i] = copy.deepcopy(v)
 
     def delete(self, path):
-        del self.d[path.rsplit("/", 1)[1]]
+        p, i = path.rsplit("/", 1)
+        del self.t[p][i]
 
 
 def test_delete_needs_an_id():
@@ -97,6 +112,52 @@ def _open(store):
     return at.run()
 
 
+def _click(at, label):
+    next(b for b in at.button if b.label == label).click().run()
+    assert not at.exception
+
+
+def _add_user(at, name):
+    at.text_input(key="lg_new_name").set_value(name)
+    _click(at, "ユーザーを追加")
+
+
+def test_users_have_separate_ledgers(monkeypatch):
+    import ledger_page
+    monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: None)
+    store = Fake()
+    old = L.new_record("2026-12-17", 3, 1, "3連単", [{"combo": "1-2-3"}])
+    del old["user"]                                            # 人ごとに分ける前の記録
+    L.save(store, old)
+    at = _open(store)
+    assert at.selectbox(key="lg_user").options == ["名前なし"]
+    _add_user(at, "たろう")
+    _add_user(at, " たろう ")
+    assert at.error and len(store.t[L.USERS]) == 1             # 同じ名前は断る
+    _add_user(at, "はなこ")
+    taro, hana = (u["id"] for u in L.load_users(store))
+    assert at.selectbox(key="lg_user").value == hana
+    at.text_area(key="lg_text").set_value("1-2-3 1-2-4")
+    _click(at, "記録する")
+    assert [r["user"] for r in store.d.values() if "user" in r] == [hana]
+    labels = lambda: [e.label for e in at.expander if "3連単" in e.label]   # noqa: E731
+    assert len(labels()) == 1 and "2点" in labels()[0]
+    assert not [b for b in at.button if "を削除（" in b.label]               # 記録がある人は消せない
+    at.selectbox(key="lg_user").set_value(taro).run()
+    assert labels() == []
+    at.text_input(key=f"lg_name_{taro}").set_value("次郎")
+    _click(at, "名前を変更")
+    assert store.t[L.USERS][taro]["name"] == "次郎"
+    _click(at, "「次郎」を削除（記録が無い人だけ）")
+    assert list(store.t[L.USERS]) == [hana] and len(store.d) == 2
+    at.selectbox(key="lg_user").set_value(L.NO_USER).run()
+    assert len(labels()) == 1 and "1点" in labels()[0]
+    at2 = AppTest.from_function(_script, default_timeout=30)   # 開き直しても URL の人のまま
+    at2.session_state["store"] = store
+    at2.query_params["user"] = L.NO_USER
+    assert at2.run().selectbox(key="lg_user").value == L.NO_USER
+
+
 def test_page_saves_and_survives_restart(monkeypatch):
     import ledger_page
     monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: DAY if kind == "results" else
@@ -104,7 +165,8 @@ def test_page_saves_and_survives_restart(monkeypatch):
     monkeypatch.setattr(ledger_page, "_today", lambda: TODAY)
     store = Fake()
     at = _open(store)
-    assert not at.exception
+    assert not at.exception and not [b for b in at.button if b.label == "記録する"]   # 人を追加するまで記録できない
+    _add_user(at, "たろう")
     at.date_input(key="lg_date").set_value(dt.date(2026, 12, 17))
     at.selectbox(key="lg_stadium").set_value(3)
     at.text_area(key="lg_text").set_value("2-4-1 2-1-4")
