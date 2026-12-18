@@ -405,7 +405,8 @@ def _status(r, rec: dict) -> str:
     return f"{'🎯 的中' if r.hit else '不的中'} {r.payout - r.stake:+,}円{'（速報）' if L.waiting(rec) else ''}"
 
 
-def _list(store, d: pd.DataFrame, records: list[dict], path: str = L.PATH) -> None:
+def _list(store, d: pd.DataFrame, records: list[dict], path: str = L.PATH, extra=None) -> None:
+    """extra(store, 記録)：1件ごとの中に足す部品（シミュレーションの「買った」ボタン）。"""
     by_id = {r["id"]: r for r in records}
     for r in d.head(LIST_MAX).itertuples():
         rec = by_id[r.id]
@@ -417,6 +418,8 @@ def _list(store, d: pd.DataFrame, records: list[dict], path: str = L.PATH) -> No
                         + (f"<div class='small'>配分：{html.escape(rec['method'])}</div>" if rec.get("method") else "")
                         + (f"<div class='small'>結果：{'、'.join(f'{html.escape(k)}（{int(v):,}円）' for k, v in pays.items())}</div>" if pays else ""),
                         unsafe_allow_html=True)
+            if extra:
+                extra(store, rec)
             if st.checkbox("この記録を削除する", key=f"lg_c_{r.id}"):
                 st.button("削除（元に戻せません）", key=f"lg_d_{r.id}", on_click=_on_delete, args=(store, r.id, path))
     if len(d) > LIST_MAX:

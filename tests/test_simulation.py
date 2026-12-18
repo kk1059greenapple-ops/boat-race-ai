@@ -195,3 +195,45 @@ def _ledger():
     import streamlit as st
     import ledger_page
     ledger_page.render(st.session_state["store"])
+
+
+def test_bought_goes_to_ledger(monkeypatch):
+    import ledger_page
+    monkeypatch.setattr(ledger_page.N, "open_api_json", lambda kind, date: DAY)
+    monkeypatch.setattr(ledger_page, "_today", lambda: TODAY)
+    store = Fake()
+    uid = "a" * 12
+    L.save_user(store, {"id": uid, "name": "たろう", "created_at": "1"})
+    sims = []
+    for created in ("1", "2"):
+        r = L.new_record("2026-12-17", 3, 1, "3連単", [{"combo": c, "amount": 1000, "p": 0.1, "odds": 5.0} for c in ("2-4-1", "1-2-3", "2-1-4")], uid)
+        sims.append(dict(r, set_name="本命", method=S.FLAT, created_at=created))
+        L.save(store, sims[-1], L.SIMS)
+    a, b = (r["id"] for r in sims)
+    at = _open(_page, store)
+    press = lambda k: at.button(key=k).click().run()   # noqa: E731
+    press(f"sm_bb_{a}")                                          # そのまま
+    assert not [n for n in at.number_input] and any("3点・合計 3,000円" in m.value for m in at.markdown)
+    press(f"sm_bs_{a}")
+    assert not at.exception and len(store.d) == 1 and any("収支に追加済み" in x.value for x in at.success)
+    got = next(iter(store.d.values()))
+    assert got["user"] == uid and got["from_sim"] == a and got["lines"][0] == {"combo": "2-4-1", "amount": 1000}
+    assert L.settle(got)["payout"] == 33000                      # 結果も一緒に入る
+    assert not [x for x in at.button if x.key == f"sm_bb_{a}"]   # 2回は入れられない
+
+    press(f"sm_bb_{b}")                                          # 変更する
+    at.radio(key=f"sm_bm_{b}").set_value("変更する").run()
+    at.number_input(key=f"sm_ba_{b}_1-2-3").set_value(0)
+    at.number_input(key=f"sm_ba_{b}_2-4-1").set_value(250)
+    press(f"sm_bs_{b}")
+    assert at.error and "2-4-1" in at.error[0].value and len(store.d) == 1
+    at.number_input(key=f"sm_ba_{b}_2-4-1").set_value(500)
+    press(f"sm_bs_{b}")
+    got = next(r for r in store.d.values() if r["from_sim"] == b)
+    assert got["lines"] == [{"combo": "2-4-1", "amount": 500}, {"combo": "2-1-4", "amount": 1000}]
+    assert [x["amount"] for x in store.t[L.SIMS][b]["lines"]] == [1000] * 3      # シミュレーションの方は変わらない
+    L.delete(store, got["id"])                                   # 収支で消したら、また入れられる
+    again = _open(_page, store)
+    assert [x for x in again.button if x.key == f"sm_bb_{b}"] and not [x for x in again.button if x.key == f"sm_bb_{a}"]
+    led = _open(_ledger, store)
+    assert "+30,000円" in " ".join(m.value for m in led.markdown)

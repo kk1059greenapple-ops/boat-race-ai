@@ -102,6 +102,74 @@ def panel(store, race: tuple[str, int, int], s) -> None:
               args=(store, race, s, rows, k))
 
 
+SAME, CHANGE = "そのまま", "変更する"
+
+
+def _bought_amounts(rec: dict) -> list[int]:
+    """収支に入れる金額。「変更する」を選んだ時だけ、目ごとの欄の値。"""
+    ss = st.session_state
+    if ss.get(f"sm_bm_{rec['id']}") != CHANGE:
+        return [ln["amount"] for ln in rec["lines"]]
+    return [int(ss.get(f"sm_ba_{rec['id']}_{ln['combo']}", ln["amount"]) or 0) for ln in rec["lines"]]
+
+
+def _on_bought(store, rec: dict) -> None:
+    """シミュレーションの買い目を、同じ人の収支に足す。from_sim で、どのシミュレーションから入れたかを残す（2回入れないため）。"""
+    ss = st.session_state
+    k = f"sm_buy_{rec['id']}"
+    try:
+        if _ledger_of(rec):
+            raise ValueError("この買い目は、もう収支に追加してあります。")
+        lines = []
+        for ln, a in zip(rec["lines"], _bought_amounts(rec)):
+            if a:
+                try:
+                    L.check_amount(a)
+                except ValueError as e:
+                    raise ValueError(f"{ln['combo']}：{e}") from None
+                lines.append({"combo": ln["combo"], "amount": a})
+        if not lines:
+            raise ValueError("金額を入れた買い目がありません。")
+        new = dict(L.new_record(rec["date"], rec["stadium"], rec["race_number"], rec["bet_type"], lines, rec.get("user", L.NO_USER)),
+                   from_sim=rec["id"])
+        if rec.get("result"):
+            new["result"] = rec["result"]
+        if store is not None:
+            L.save(store, new)
+        ss.setdefault("lg_records", []).append(new)
+        ss[k] = False
+        ss.pop("sm_msg", None)
+    except Exception as e:  # noqa: BLE001
+        ss.sm_msg = (k, *LP._failed("追加", e))
+
+
+def _ledger_of(rec: dict) -> dict | None:
+    """このシミュレーションから収支に入れた記録（収支の方で消したら、また入れられる）。"""
+    return next((r for r in st.session_state.get("lg_records", []) if r.get("from_sim") == rec["id"]), None)
+
+
+def _bought(store, rec: dict) -> None:
+    ss = st.session_state
+    k = f"sm_buy_{rec['id']}"
+    done = _ledger_of(rec)
+    if done:
+        st.success(f"収支に追加済み（{len(done['lines'])}点・{sum(x['amount'] for x in done['lines']):,}円）")
+        return
+    st.button("やめる" if ss.get(k) else "💰 この買い目を買った", key=f"sm_bb_{rec['id']}", on_click=_toggle, args=(k,), width="stretch")
+    if not ss.get(k):
+        return
+    if st.radio("資金配分を変更しますか？", [SAME, CHANGE], horizontal=True, key=f"sm_bm_{rec['id']}") == CHANGE:
+        with st.container(horizontal=True):              # スマホでも2つずつ横に並ぶ
+            for ln in rec["lines"]:
+                st.number_input(ln["combo"], min_value=0, step=S.UNIT, value=ln["amount"], key=f"sm_ba_{rec['id']}_{ln['combo']}", width=145)
+        st.caption("実際に買った金額に直してください。0円にした目は、収支に入れません。")
+    amounts = [a for a in _bought_amounts(rec) if a]
+    st.markdown(f"<div><b>{len(amounts)}点・合計 {sum(amounts):,}円</b></div>", unsafe_allow_html=True)
+    st.button("収支に追加", type="primary", key=f"sm_bs_{rec['id']}", on_click=_on_bought, args=(store, rec), width="stretch")
+    if ss.get("sm_msg") and ss.sm_msg[0] == k:
+        st.error(ss.sm_msg[2])
+
+
 def render(store) -> None:
     st.markdown("#### シミュレーション")
     st.markdown("<div class='small'>「予想」で買い目を出し、買い目の下の「🧮 シミュレーション」を押すと、ここに記録がたまります。実際の購入（収支ページ）とは別に計算します。</div>",
@@ -142,4 +210,4 @@ def render(store) -> None:
             tab.markdown(LP._group_table(d, col, label, ONE, "件数"), unsafe_allow_html=True)
     st.markdown("##### 記録")
     st.button("最新の結果を確認", on_click=LP._on_refresh, width="stretch")
-    LP._list(store, d, records, L.SIMS)
+    LP._list(store, d, records, L.SIMS, _bought)
